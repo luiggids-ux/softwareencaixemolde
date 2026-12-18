@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Programa de encaixe de moldes - abre a tela principal."""
+"""FilaMaker - encaixe de moldes. Abre a tela principal."""
 import multiprocessing
 
 if __name__ == "__main__":

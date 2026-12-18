@@ -762,7 +762,9 @@ def empacotar_fileiras(pecas, W, fol, maxRows, aviso, inicial, usar_vaos, minimo
             if rr >= len(rolos):
                 rolos.append(novo_rolo_principal())
             n = colocar_em_fileiras(rolos[rr], seq, ini, W, fol, maxRows, passos, cache)
-            if n == 0 and not rolos[rr].itens:
+            # so conta como "nao cabe" num encaixe realmente vazio (um encaixe continuado nao tem itens,
+            # mas ja esta ocupado: a peca vai para o proximo)
+            if n == 0 and not rolos[rr].itens and not rolos[rr].existente:
                 falhas.append(seq[ini])
                 marcar(seq[ini])
                 ini += 1

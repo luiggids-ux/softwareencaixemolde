@@ -10,11 +10,11 @@ import time
 import numpy as np
 from PIL import Image
 
-from . import calculo, imagem, nomes, perfil_cor
+from . import calculo, existente, imagem, nomes, perfil_cor
 from .calculo import CELULA, DPI, LIMITE_PX
 
 DA_DIREITA = True          # o encaixe comeca encostado na DIREITA e vai para a esquerda
-VERSAO = "1.0.1"
+VERSAO = "1.1.0"
 
 
 class Opcoes(object):
@@ -28,6 +28,7 @@ class Opcoes(object):
         self.minimo = True
         self.nome = "ENCAIXE"
         self.pasta_saida = ""
+        self.bases = []           # encaixes ja salvos para continuar (TIFF ou JPEG)
 
 
 class Item(object):
@@ -91,7 +92,7 @@ def calcular(itens, op, progresso=None, cancelado=None):
     res = Resultado()
     res.itens = itens
     res.opcoes = op
-    res.pasta_tmp = tempfile.mkdtemp(prefix="encaixe_")
+    res.pasta_tmp = tempfile.mkdtemp(prefix="filamaker_")
     icc, origem = perfil_cor.carregar_perfil()
     res.icc = icc
     res.perfil_origem = origem
@@ -102,7 +103,27 @@ def calcular(itens, op, progresso=None, cancelado=None):
         fol = calculo.tabela_folga(op.espaco_mm / 25.4 * DPI)
         maxRows = int(min(round(op.comprimento_cm / 2.54 * DPI), LIMITE_PX) // CELULA)
         res.larguraPx = int(round(op.largura_cm / 2.54 * DPI))
+        inicial = None
+        if op.bases:
+            # continuar: a largura vem do encaixe salvo
+            docs = []
+            for nb, cam in enumerate(op.bases):
+                mostrar("Lendo o que j\u00e1 est\u00e1 em " + os.path.basename(cam), 1)
+                ex = existente.EncaixeExistente(cam)
+                if ex.dpi and abs(ex.dpi - DPI) > 0.5:
+                    raise ValueError("%s est\u00e1 em %d DPI; o encaixe precisa estar em %d DPI." % (
+                        os.path.basename(cam), round(ex.dpi), DPI))
+                if docs and ex.largura != docs[0].largura:
+                    raise ValueError("Os encaixes para continuar precisam ter a mesma largura (%s tem %d px, %s tem %d px)." % (
+                        docs[0].nome, docs[0].largura, ex.nome, ex.largura))
+                ex.ler_formato(lambda pct, nb=nb, cam=cam: mostrar(
+                    "Lendo o que j\u00e1 est\u00e1 em %s (%d de %d): %d%%" % (os.path.basename(cam), nb + 1, len(op.bases), pct), 1))
+                docs.append(ex)
+            res.larguraPx = docs[0].largura
         res.W = W = res.larguraPx // CELULA
+        if op.bases:
+            fol0 = calculo.tabela_folga(op.espaco_mm / 25.4 * DPI)
+            inicial = [ex.rolo(fol0, W, not op.vaos, DA_DIREITA) for ex in docs]
 
         pecas = []
         n = len(itens)
@@ -154,7 +175,7 @@ def calcular(itens, op, progresso=None, cancelado=None):
             mostrar("Calculando o encaixe" + ((" (tentativa %d de 3)" % tent) if tent else "") +
                     ": pe\u00e7a %d de %d..." % (min(k + 1, tot), tot), 50 + int(45 * k / max(1, tot)))
 
-        r = calculo.empacotar_encaixe(pecas, W, fol, maxRows, aviso, None, op.vaos, op.minimo)
+        r = calculo.empacotar_encaixe(pecas, W, fol, maxRows, aviso, inicial, op.vaos, op.minimo)
         res.rolos = r["rolos"]
         res.falhas = r["falhas"]
         cont = {}
@@ -190,6 +211,11 @@ def previa(res, indice, escala=10):
     larg = max(1, res.larguraPx // escala)
     alt = max(1, rolo.ext * CELULA // escala)
     img = Image.new("RGB", (larg, alt), (255, 255, 255))
+    if rolo.doc is not None and rolo.doc.miniatura is not None:
+        mi = rolo.doc.miniatura
+        if escala != 10:
+            mi = mi.resize((max(1, mi.width * 10 // escala), max(1, mi.height * 10 // escala)))
+        img.paste(mi, (0, 0))
     peq = {}
     for (p, x, y) in posicoes(res, rolo):
         chave = (p.molde, p.girada)
@@ -229,6 +255,7 @@ def salvar_tiff(res, indice, caminho, progresso=None, cancelado=None):
         return a
 
     nfaixas = -(-altura // T)
+    base_it = rolo.doc.faixas_de(T) if rolo.doc is not None else None
 
     def faixas():
         ini = 0
@@ -241,6 +268,13 @@ def salvar_tiff(res, indice, caminho, progresso=None, cancelado=None):
             y0 = fy * T
             y1 = y0 + T
             faixa = np.full((T, larg_t, 3), 255, dtype=np.uint8)
+            if base_it is not None:
+                try:
+                    by, bf = next(base_it)
+                    hh = min(bf.shape[0], T)
+                    faixa[:hh, :min(bf.shape[1], larg_t)] = bf[:hh, :larg_t]
+                except StopIteration:
+                    pass
             while ini < len(itens) and itens[ini][2] + itens[ini][0].hpx <= y0:
                 ini += 1
             for k in range(ini, len(itens)):
@@ -282,7 +316,24 @@ def _gravar(tifffile, tmp, dados, altura, largura, T, icc):
         tw.write(dados, shape=(altura, largura, 3), dtype=np.uint8, tile=(T, T),
                  photometric="rgb", compression="zlib", compressionargs={"level": 6},
                  resolution=(DPI, DPI), resolutionunit="INCH", iccprofile=icc, maxworkers=4,
-                 software="Programa de encaixe " + VERSAO)
+                 software="FilaMaker " + VERSAO)
+
+
+def nomes_para_salvar(res, pasta):
+    """Encaixe continuado: "<nome do arquivo> continuado"; encaixe novo: "<Nome> 01", "02"..."""
+    usados = []
+    for rolo in res.rolos:
+        if rolo.doc is not None:
+            base = rolo.doc.nome + " continuado"
+            nm = base
+            n = 2
+            while nm in usados or os.path.exists(os.path.join(pasta, nm + ".tif")):
+                nm = "%s %d" % (base, n)
+                n += 1
+        else:
+            nm = nome_livre(pasta, res.opcoes.nome, ".tif", usados)
+        usados.append(nm)
+    return usados
 
 
 def nome_livre(pasta, base, ext, usados=()):
@@ -314,7 +365,9 @@ def relatorio(res, nomes_arquivos, t_salvar=0.0):
         c = calculo.cm(rolo.ext)
         total_cm += c
         nome = nomes_arquivos[i] if i < len(nomes_arquivos) else ("Encaixe %d" % (i + 1))
-        L.append("%s: %d pe\u00e7a(s)%s, %s cm de comprimento" % (
+        if rolo.doc is not None:
+            nome += " (continua\u00e7\u00e3o de " + rolo.doc.nome + ", s\u00f3 as pe\u00e7as novas)"
+        L.append("%s: +%d pe\u00e7a(s)%s, %s cm de comprimento" % (
             nome, len(rolo.itens), (" (%d girada(s) 180\u00b0)" % giradas) if giradas else "", ("%.1f" % c).replace(".", ",")))
         cont = {}
         ordem = {}

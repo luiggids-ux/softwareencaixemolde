@@ -36,7 +36,7 @@ jobs:
           v=$(python -c "import re;print(re.search(r'VERSAO = \"([^\"]+)\"', open('encaixe/processo.py', encoding='utf-8').read()).group(1))")
           echo "v=$v" >> "$GITHUB_OUTPUT"
       - name: Montar o programa (PyInstaller)
-        run: pyinstaller --noconfirm --windowed --name "Programa de encaixe" "Programa de encaixe.py"
+        run: pyinstaller --noconfirm --windowed --name FilaMaker --icon recursos\filamaker.ico --add-data "recursos;recursos" FilaMaker.py
       - name: Inno Setup
         shell: pwsh
         run: |
@@ -46,8 +46,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
-          name: Programa-de-encaixe-Setup
-          path: dist/Programa-de-encaixe-Setup.exe
+          name: FilaMaker-Setup
+          path: dist/FilaMaker-Setup.exe
       - name: Publicar em Releases (ultima versao)
         if: github.ref == 'refs/heads/main'
         shell: bash
@@ -55,7 +55,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete ultima-versao --yes --cleanup-tag || true
-          gh release create ultima-versao "dist/Programa-de-encaixe-Setup.exe" \
-            --title "Programa de encaixe ${{ steps.versao.outputs.v }}" \
+          gh release create ultima-versao "dist/FilaMaker-Setup.exe" \
+            --title "FilaMaker ${{ steps.versao.outputs.v }}" \
             --notes "Instalador gerado automaticamente a partir do commit ${GITHUB_SHA::7}. Baixe o arquivo Setup.exe abaixo." \
             --target "$GITHUB_SHA"

@@ -15,12 +15,12 @@ from PIL import Image, ImageTk
 from . import calculo, nomes, processo
 
 TOTAL_CONFIRMAR = 500
-TITULO = "Programa de encaixe de moldes"
+TITULO = "FilaMaker"
 
 
 def pasta_config():
     base = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), ".config")
-    p = os.path.join(base, "Programa de encaixe")
+    p = os.path.join(base, "FilaMaker")
     try:
         os.makedirs(p, exist_ok=True)
     except OSError:
@@ -31,12 +31,22 @@ def pasta_config():
 ARQ_CFG = os.path.join(pasta_config(), "config.json")
 
 
+def pasta_recursos():
+    """Pasta dos recursos (icone): junto do programa instalado ou na pasta do codigo."""
+    import sys
+    base = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, "recursos")
+
+
 def ler_cfg():
-    try:
-        with open(ARQ_CFG, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
-        return {}
+    antigo = os.path.join(os.path.dirname(pasta_config()), "Programa de encaixe", "config.json")
+    for arq in (ARQ_CFG, antigo):
+        try:
+            with open(arq, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return {}
 
 
 def gravar_cfg(c):
@@ -137,7 +147,16 @@ class Aplicativo(object):
         self.moldes = []
         self.giram = set(self.cfg.get("giram", []))
         self.deitam = set(self.cfg.get("deitam", []))
-        raiz.title(TITULO + " " + processo.VERSAO)
+        raiz.title(TITULO + " " + processo.VERSAO + " - encaixe de moldes")
+        self.logo = None
+        try:
+            ico = os.path.join(pasta_recursos(), "filamaker.png")
+            img = Image.open(ico)
+            self.icone = ImageTk.PhotoImage(img.resize((64, 64), Image.Resampling.LANCZOS))
+            raiz.iconphoto(True, self.icone)
+            self.logo = ImageTk.PhotoImage(img.resize((36, 36), Image.Resampling.LANCZOS))
+        except Exception:
+            pass
         try:
             raiz.state("zoomed")
         except tk.TclError:
@@ -148,15 +167,31 @@ class Aplicativo(object):
     # ------------------------------------------------------------ tela
     def montar(self):
         r = self.raiz
-        rodape = ttk.Frame(r, padding=(10, 0, 10, 10))
+        est = ttk.Style(r)
+        est.configure("Titulo.TLabel", font=("Segoe UI", 16, "bold"), foreground="#1d3557")
+        est.configure("Sub.TLabel", foreground="#555")
+        est.configure("Passo.TLabelframe.Label", font=("Segoe UI", 10, "bold"), foreground="#1d3557")
+        est.configure("Grande.TButton", font=("Segoe UI", 11, "bold"), padding=(24, 8))
+        est.configure("Dica.TLabel", foreground="#666")
+        est.configure("Aviso.TLabel", foreground="#b00020")
+
+        topo = ttk.Frame(r, padding=(12, 8, 12, 0))
+        topo.pack(fill="x")
+        if self.logo is not None:
+            ttk.Label(topo, image=self.logo).pack(side="left", padx=(0, 8))
+        ttk.Label(topo, text="FilaMaker", style="Titulo.TLabel").pack(side="left")
+        ttk.Label(topo, text="   encaixe de moldes para a fila de impress\u00e3o  \u00b7  vers\u00e3o " + processo.VERSAO,
+                  style="Sub.TLabel").pack(side="left", pady=(6, 0))
+
+        rodape = ttk.Frame(r, padding=(12, 4, 12, 10))
         rodape.pack(side="bottom", fill="x")
-        ttk.Button(rodape, text="Calcular encaixe", command=self.calcular).pack(ipadx=20, ipady=4)
-        principal = ttk.Frame(r, padding=(10, 10, 10, 4))
+        ttk.Button(rodape, text="Calcular encaixe", style="Grande.TButton", command=self.calcular).pack()
+
+        principal = ttk.Frame(r, padding=(12, 6, 12, 0))
         principal.pack(fill="both", expand=True)
 
         # 1. grade
-        pg = ttk.LabelFrame(principal, text="1. Grade do pedido (quantidade por tamanho; 16 = PP). Vazia = cada JPEG entra 1 vez.",
-                            padding=8)
+        pg = ttk.LabelFrame(principal, text=" 1. Grade do pedido ", style="Passo.TLabelframe", padding=8)
         pg.pack(fill="x")
         lin = ttk.Frame(pg)
         lin.pack(anchor="w")
@@ -169,74 +204,78 @@ class Aplicativo(object):
             e.grid(row=1, column=i, padx=1)
             v.trace_add("write", lambda *a: self.redesenhar())
             self.campos[t] = v
-        gb = ttk.Frame(pg)
-        gb.pack(fill="x", pady=(6, 0))
-        ttk.Button(gb, text="Zerar grade", command=self.zerar).pack(side="left")
-        self.lbl_total = ttk.Label(gb, text="")
-        self.lbl_total.pack(side="left", padx=10)
+        ttk.Button(lin, text="Zerar", command=self.zerar).grid(row=1, column=len(nomes.TAMANHOS), padx=(8, 0))
+        self.lbl_total = ttk.Label(pg, text="", style="Dica.TLabel")
+        self.lbl_total.pack(anchor="w", pady=(4, 0))
 
-        # 2. pecas
-        pl = ttk.LabelFrame(principal, text="2. Pe\u00e7as (JPEG) - o tamanho \u00e9 lido no nome do arquivo", padding=8)
+        # 2. pecas: lista a esquerda, ajustes da selecao a direita
+        # 3 e 4 ficam sempre visiveis embaixo; a lista (2) e que encolhe se a tela for baixa
+        baixo = ttk.Frame(principal)
+        baixo.pack(side="bottom", fill="x")
+        pl = ttk.LabelFrame(principal, text=" 2. Pe\u00e7as (JPEG) ", style="Passo.TLabelframe", padding=8)
         pl.pack(fill="both", expand=True, pady=6)
-        fa = ttk.Frame(pl)
+        esq = ttk.Frame(pl)
+        esq.pack(side="left", fill="both", expand=True)
+        ga = ttk.Frame(esq)
+        ga.pack(fill="x", pady=(0, 4))
+        ttk.Button(ga, text="+ Arquivos...", command=self.add_arquivos).pack(side="left")
+        ttk.Button(ga, text="+ Pasta...", command=self.add_pasta).pack(side="left", padx=4)
+        ttk.Button(ga, text="+ Colar caminho...", command=self.colar_caminho).pack(side="left")
+        ttk.Button(ga, text="Limpar lista", command=self.limpar).pack(side="right")
+        ttk.Button(ga, text="Remover selecionados", command=self.remover).pack(side="right", padx=4)
+        fa = ttk.Frame(esq)
         fa.pack(fill="both", expand=True)
         cols = ("tam", "por", "qtd", "girar", "deitar")
-        self.lista = ttk.Treeview(fa, columns=cols, show="tree headings", selectmode="extended", height=7)
+        self.lista = ttk.Treeview(fa, columns=cols, show="tree headings", selectmode="extended", height=4)
         self.lista.heading("#0", text="Arquivo")
-        self.lista.column("#0", width=380)
-        for c, t, w in (("tam", "Tamanho", 70), ("por", "Vezes por pe\u00e7a", 100), ("qtd", "Quantidade", 110),
-                        ("girar", "Girar 180\u00b0", 80), ("deitar", "Deitar 90\u00b0", 80)):
+        self.lista.column("#0", width=330)
+        for c, t, w in (("tam", "Tam.", 50), ("por", "Vezes por pe\u00e7a", 95), ("qtd", "Quantidade", 100),
+                        ("girar", "Girar 180\u00b0", 75), ("deitar", "Deitar 90\u00b0", 75)):
             self.lista.heading(c, text=t)
             self.lista.column(c, width=w, anchor="center")
+        self.lista.tag_configure("zero", foreground="#999")
+        self.lista.tag_configure("semtam", foreground="#b00020")
         sb = ttk.Scrollbar(fa, orient="vertical", command=self.lista.yview)
         self.lista.configure(yscrollcommand=sb.set)
         self.lista.pack(side="left", fill="both", expand=True)
         sb.pack(side="left", fill="y")
         self.lista.bind("<<TreeviewSelect>>", self.ao_selecionar)
-
-        ga = ttk.Frame(pl)
-        ga.pack(fill="x", pady=(6, 0))
-        ttk.Button(ga, text="Adicionar arquivos...", command=self.add_arquivos).pack(side="left")
-        ttk.Button(ga, text="Adicionar pasta (com subpastas)...", command=self.add_pasta).pack(side="left", padx=4)
-        ttk.Button(ga, text="Colar caminho...", command=self.colar_caminho).pack(side="left")
-        ttk.Button(ga, text="Remover selecionados", command=self.remover).pack(side="left", padx=4)
-        ttk.Button(ga, text="Limpar lista", command=self.limpar).pack(side="left")
-
-        ge = ttk.Frame(pl)
-        ge.pack(fill="x", pady=(6, 0))
-        ttk.Label(ge, text="Selecionados:  Tam.").pack(side="left")
-        self.ed_tam = tk.StringVar()
-        ttk.Entry(ge, textvariable=self.ed_tam, width=5).pack(side="left", padx=(2, 8))
-        ttk.Label(ge, text="Vezes por pe\u00e7a").pack(side="left")
-        self.ed_por = tk.StringVar()
-        ttk.Entry(ge, textvariable=self.ed_por, width=4).pack(side="left", padx=(2, 8))
-        ttk.Label(ge, text="Quantidade manual").pack(side="left")
-        self.ed_fixa = tk.StringVar()
-        ttk.Entry(ge, textvariable=self.ed_fixa, width=5).pack(side="left", padx=(2, 8))
-        ttk.Button(ge, text="Aplicar", command=self.aplicar).pack(side="left")
-        ttk.Label(ge, text="(v\u00e1rios selecionados: s\u00f3 muda o que estiver preenchido)").pack(side="left", padx=6)
-
-        ttk.Label(pl, text="Quantidade = grade \u00d7 Vezes por pe\u00e7a (ex.: 10 camisas M \u00d7 MANGA M com 2 = 20). "
-                           "Quantidade manual preenchida: entra exatamente esse n\u00famero e a grade \u00e9 ignorada.",
-                  wraplength=1000).pack(anchor="w", pady=(4, 0))
-        gg = ttk.Frame(pl)
-        gg.pack(fill="x", pady=(4, 0))
-        ttk.Button(gg, text="Girar 180\u00b0 nos selecionados", command=lambda: self.def_giro(True)).pack(side="left")
-        ttk.Button(gg, text="N\u00e3o girar nos selecionados", command=lambda: self.def_giro(False)).pack(side="left", padx=4)
-        ttk.Button(gg, text="N\u00e3o girar em nenhum", command=lambda: self.def_giro(False, todos=True)).pack(side="left")
-        ttk.Label(gg, text="   ").pack(side="left")
-        ttk.Button(gg, text="Deitar 90\u00b0 nos selecionados", command=lambda: self.def_deitar(True)).pack(side="left")
-        ttk.Button(gg, text="N\u00e3o deitar nos selecionados", command=lambda: self.def_deitar(False)).pack(side="left", padx=4)
-        ttk.Button(gg, text="N\u00e3o deitar em nenhum", command=lambda: self.def_deitar(False, todos=True)).pack(side="left")
-        self.lbl_aviso = ttk.Label(pl, text="", foreground="#a00")
+        self.lista.bind("<Button-1>", self.clique_lista, add="+")
+        self.lbl_aviso = ttk.Label(esq, text="", style="Aviso.TLabel")
         self.lbl_aviso.pack(anchor="w", pady=(4, 0))
 
-        # 3 e 4 lado a lado
-        baixo = ttk.Frame(principal)
-        baixo.pack(fill="x")
-        po = ttk.LabelFrame(baixo, text="3. Arquivo do encaixe", padding=8)
+        dirp = ttk.LabelFrame(pl, text=" Ajustar as pe\u00e7as selecionadas ", padding=10)
+        dirp.pack(side="left", fill="y", padx=(10, 0))
+        self.lbl_sel = ttk.Label(dirp, text="Nenhuma selecionada", style="Dica.TLabel")
+        self.lbl_sel.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
+        self.ed_tam = tk.StringVar()
+        self.ed_por = tk.StringVar()
+        self.ed_fixa = tk.StringVar()
+        for i, (txt, var) in enumerate((("Tamanho:", self.ed_tam), ("Vezes por pe\u00e7a:", self.ed_por),
+                                        ("Quantidade manual:", self.ed_fixa))):
+            ttk.Label(dirp, text=txt).grid(row=1 + i, column=0, sticky="w", pady=1)
+            ttk.Entry(dirp, textvariable=var, width=7).grid(row=1 + i, column=1, sticky="w", pady=1)
+        ttk.Button(dirp, text="Aplicar", command=self.aplicar).grid(row=4, column=0, columnspan=2, sticky="ew", pady=(4, 2))
+        ttk.Separator(dirp).grid(row=6, column=0, columnspan=2, sticky="ew", pady=6)
+        ttk.Label(dirp, text="Posi\u00e7\u00e3o da pe\u00e7a:").grid(row=7, column=0, columnspan=2, sticky="w")
+        self.v_gir = tk.BooleanVar()
+        self.v_dei = tk.BooleanVar()
+        self.ck_gir = ttk.Checkbutton(dirp, text="Girar 180\u00b0 (de ponta-cabe\u00e7a)", variable=self.v_gir,
+                                      command=lambda: self.def_giro(self.v_gir.get()))
+        self.ck_gir.grid(row=8, column=0, columnspan=2, sticky="w", pady=2)
+        self.ck_dei = ttk.Checkbutton(dirp, text="Deitar 90\u00b0 (sentido hor\u00e1rio)", variable=self.v_dei,
+                                      command=lambda: self.def_deitar(self.v_dei.get()))
+        self.ck_dei.grid(row=9, column=0, columnspan=2, sticky="w", pady=2)
+        ttk.Label(dirp, text="(ou clique no Sim / - da lista)", style="Dica.TLabel").grid(
+            row=10, column=0, columnspan=2, sticky="w")
+        ttk.Button(dirp, text="Tirar giro e deitar de todas", command=self.tirar_todos).grid(
+            row=11, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        self.estado_ajustes()
+
+        po = ttk.LabelFrame(baixo, text=" 3. Arquivo do encaixe ", style="Passo.TLabelframe", padding=8)
         po.pack(side="left", fill="both", expand=True)
         c = self.cfg
+        self.v_modo = tk.StringVar(value="novo")
         self.v_larg = tk.StringVar(value=c.get("largura", "150"))
         self.v_nome = tk.StringVar(value=c.get("nome", "ENCAIXE"))
         self.v_comp = tk.StringVar(value=c.get("comprimento", "300"))
@@ -246,24 +285,42 @@ class Aplicativo(object):
         self.v_pri = tk.StringVar()
         self.v_par = tk.BooleanVar(value=c.get("parMangas", True))
         self.v_vaos = tk.BooleanVar(value=c.get("vaos", True))
+        self.bases = []
+        ttk.Radiobutton(po, text="Criar encaixe novo", value="novo", variable=self.v_modo,
+                        command=self.estado_modo).grid(row=0, column=0, sticky="w")
         linha = ttk.Frame(po)
-        linha.pack(anchor="w")
+        linha.grid(row=1, column=0, sticky="w", padx=(22, 0))
         ttk.Label(linha, text="Largura do tecido (cm):").pack(side="left")
-        ttk.Entry(linha, textvariable=self.v_larg, width=7).pack(side="left", padx=(2, 10))
+        self.ed_larg = ttk.Entry(linha, textvariable=self.v_larg, width=7)
+        self.ed_larg.pack(side="left", padx=(2, 10))
         ttk.Label(linha, text="Nome:").pack(side="left")
-        ttk.Entry(linha, textvariable=self.v_nome, width=18).pack(side="left", padx=2)
+        self.ed_nome = ttk.Entry(linha, textvariable=self.v_nome, width=16)
+        self.ed_nome.pack(side="left", padx=2)
+        ttk.Radiobutton(po, text="Continuar encaixe j\u00e1 salvo (preenche os espa\u00e7os em branco)", value="continuar",
+                        variable=self.v_modo, command=self.estado_modo).grid(row=2, column=0, sticky="w", pady=(4, 0))
         linha = ttk.Frame(po)
-        linha.pack(anchor="w", pady=4)
+        linha.grid(row=3, column=0, sticky="we", padx=(22, 0))
+        self.bt_base = ttk.Button(linha, text="Escolher TIFF/JPEG...", command=self.escolher_bases)
+        self.bt_base.pack(side="left")
+        self.bt_base2 = ttk.Button(linha, text="Colar caminho...", command=lambda: self.colar_caminho(bases=True))
+        self.bt_base2.pack(side="left", padx=4)
+        self.lbl_bases = ttk.Label(linha, text="", style="Dica.TLabel", width=40)
+        self.lbl_bases.pack(side="left")
+        linha = ttk.Frame(po)
+        linha.grid(row=4, column=0, sticky="w", pady=(6, 0))
         ttk.Label(linha, text="Comprimento m\u00e1ximo (cm):").pack(side="left")
         ttk.Entry(linha, textvariable=self.v_comp, width=7).pack(side="left", padx=2)
-        ttk.Label(linha, text="(at\u00e9 %d cm; passou, vai para outro arquivo)" % processo.comp_max_cm()).pack(side="left")
+        ttk.Label(linha, text="(at\u00e9 %d cm; passou, vai para outro arquivo)" % processo.comp_max_cm(),
+                  style="Dica.TLabel").pack(side="left")
         linha = ttk.Frame(po)
-        linha.pack(fill="x")
+        linha.grid(row=5, column=0, sticky="we", pady=(4, 0))
         ttk.Label(linha, text="Pasta de sa\u00edda:").pack(side="left")
-        ttk.Entry(linha, textvariable=self.v_saida, width=40).pack(side="left", padx=2, fill="x", expand=True)
+        ttk.Entry(linha, textvariable=self.v_saida, width=38).pack(side="left", padx=2, fill="x", expand=True)
         ttk.Button(linha, text="Escolher...", command=self.escolher_saida).pack(side="left")
+        po.columnconfigure(0, weight=1)
+        self.estado_modo()
 
-        pc = ttk.LabelFrame(baixo, text="4. Como encaixar", padding=8)
+        pc = ttk.LabelFrame(baixo, text=" 4. Como encaixar ", style="Passo.TLabelframe", padding=8)
         pc.pack(side="left", fill="both", expand=True, padx=(8, 0))
         linha = ttk.Frame(pc)
         linha.pack(anchor="w")
@@ -274,17 +331,74 @@ class Aplicativo(object):
         linha = ttk.Frame(pc)
         linha.pack(anchor="w", pady=4)
         ttk.Label(linha, text="Prioridade:").pack(side="left")
-        self.opcoes_pri = ["Menor comprimento poss\u00edvel",
-                           "Organizado por pe\u00e7a (mais uniforme)"]
+        self.opcoes_pri = ["Menor comprimento poss\u00edvel", "Organizado por pe\u00e7a (mais uniforme)"]
         cb = ttk.Combobox(linha, textvariable=self.v_pri, values=self.opcoes_pri, state="readonly", width=34)
         cb.pack(side="left", padx=2)
         self.v_pri.set(self.opcoes_pri[1 if c.get("prioridade") == "organizado" else 0])
         ttk.Checkbutton(pc, text="Par de mangas: DIR em p\u00e9 + ESQ girada 180\u00b0, lado a lado",
                         variable=self.v_par).pack(anchor="w")
-        ttk.Checkbutton(pc, text="Encaixar pe\u00e7as nos v\u00e3os das outras",
-                        variable=self.v_vaos).pack(anchor="w")
-        ttk.Label(pc, text="As fileiras come\u00e7am na DIREITA (a sobra fica do lado esquerdo).").pack(anchor="w")
+        ttk.Checkbutton(pc, text="Encaixar pe\u00e7as nos v\u00e3os das outras", variable=self.v_vaos).pack(anchor="w")
+        ttk.Label(pc, text="As fileiras come\u00e7am na DIREITA (a sobra fica do lado esquerdo).",
+                  style="Dica.TLabel").pack(anchor="w")
 
+    def estado_modo(self):
+        cont = self.v_modo.get() == "continuar"
+        for w in (self.ed_larg, self.ed_nome):
+            w.state(["disabled"] if cont else ["!disabled"])
+        for w in (self.bt_base, self.bt_base2):
+            w.state(["!disabled"] if cont else ["disabled"])
+        if not self.bases:
+            self.lbl_bases.config(text="(nenhum escolhido)")
+        else:
+            nm = ", ".join(os.path.basename(b) for b in self.bases)
+            self.lbl_bases.config(text=(nm if len(nm) < 60 else nm[:57] + "..."))
+
+    def definir_bases(self, lst):
+        ok = [b for b in lst if b.lower().endswith((".tif", ".tiff", ".jpg", ".jpeg", ".jpe"))]
+        if ok:
+            self.bases = sorted(ok, key=lambda b: os.path.basename(b).upper())
+            self.v_modo.set("continuar")
+        self.estado_modo()
+
+    def escolher_bases(self):
+        fs = filedialog.askopenfilenames(title="Encaixe(s) j\u00e1 salvo(s) para continuar (mesma largura)",
+                                         filetypes=[("Encaixe", "*.tif *.tiff *.jpg *.jpeg"), ("Todos", "*.*")],
+                                         initialdir=self.v_saida.get() if os.path.isdir(self.v_saida.get()) else None)
+        if fs:
+            self.definir_bases(list(fs))
+
+    def estado_ajustes(self):
+        s = self.selecionados() if hasattr(self, "lista") else []
+        n = len(s)
+        self.lbl_sel.config(text="Nenhuma selecionada" if n == 0 else ("1 pe\u00e7a selecionada" if n == 1 else
+                                                                       "%d pe\u00e7as selecionadas" % n))
+        for ck, var, attr in ((self.ck_gir, self.v_gir, "girar"), (self.ck_dei, self.v_dei, "deitar")):
+            if n == 0:
+                ck.state(["disabled", "!alternate"])
+                var.set(False)
+                continue
+            ck.state(["!disabled"])
+            vals = set(getattr(m, attr) for m in s)
+            if len(vals) > 1:
+                ck.state(["alternate"])
+            else:
+                ck.state(["!alternate"])
+                var.set(vals.pop())
+
+    def clique_lista(self, ev):
+        """Clique na coluna Girar/Deitar troca so aquela linha."""
+        if self.lista.identify_region(ev.x, ev.y) != "cell":
+            return
+        col = self.lista.identify_column(ev.x)
+        iid = self.lista.identify_row(ev.y)
+        if not iid or col not in ("#4", "#5"):
+            return
+        m = self.moldes[int(iid)]
+        if col == "#4":
+            self.mudar_giro([m], not m.girar)
+        else:
+            self.mudar_deitar([m], not m.deitar)
+        return "break"
 
     # ------------------------------------------------------------ grade e lista
     def grade(self):
@@ -320,7 +434,8 @@ class Aplicativo(object):
             if q == 0:
                 zerados += 1
             iid = str(i)
-            self.lista.insert("", "end", iid=iid, text=os.path.basename(m.arquivo),
+            tags = ("zero",) if q == 0 else (("semtam",) if (not vazia and m.tam == "" and m.fixa is None) else ())
+            self.lista.insert("", "end", iid=iid, text=os.path.basename(m.arquivo), tags=tags,
                               values=(m.tam or "?", "-" if m.fixa is not None else m.por,
                                       str(q) + (" (manual)" if m.fixa is not None else ""),
                                       "Sim" if m.girar else "-", "Sim" if m.deitar else "-"))
@@ -334,6 +449,7 @@ class Aplicativo(object):
         if zerados:
             av.append("%d arquivo(s) com quantidade 0 (n\u00e3o entram)" % zerados)
         self.lbl_aviso.config(text="  |  ".join(av))
+        self.estado_ajustes()
 
     def adicionar(self, caminhos):
         ja = set(os.path.normcase(os.path.abspath(m.arquivo)) for m in self.moldes)
@@ -378,15 +494,20 @@ class Aplicativo(object):
                     lst.append(os.path.join(raiz, a))
         return sorted(lst)
 
-    def colar_caminho(self):
-        """Pasta ou JPEG digitado/colado (ex.: Z:\\PEDIDOS\\123 ou \\\\servidor\\pasta), sem a janela do Windows."""
+    def colar_caminho(self, bases=False):
+        """Pasta ou arquivo digitado/colado (ex.: Z:\\PEDIDOS\\123 ou \\\\servidor\\pasta), sem a janela do Windows.
+        bases=True: encaixes ja salvos (TIFF/JPEG) para continuar."""
         d = tk.Toplevel(self.raiz)
         d.title("Colar caminho")
         d.transient(self.raiz)
         f = ttk.Frame(d, padding=12)
         f.pack(fill="both", expand=True)
-        ttk.Label(f, text="Cole o caminho de uma pasta (as subpastas entram tamb\u00e9m) ou de um JPEG.\n"
-                          "Pode colar v\u00e1rios, um por linha. Ex.: Z:\\PEDIDOS\\123  ou  \\\\servidor\\pasta").pack(anchor="w")
+        if bases:
+            ttk.Label(f, text="Cole o caminho do encaixe j\u00e1 salvo (TIFF ou JPEG). Pode colar v\u00e1rios, um por linha,\n"
+                              "todos com a mesma largura. Ex.: Z:\\FILA\\ENCAIXE 01.tif").pack(anchor="w")
+        else:
+            ttk.Label(f, text="Cole o caminho de uma pasta (as subpastas entram tamb\u00e9m) ou de um JPEG.\n"
+                              "Pode colar v\u00e1rios, um por linha. Ex.: Z:\\PEDIDOS\\123  ou  \\\\servidor\\pasta").pack(anchor="w")
         txt = tk.Text(f, width=80, height=6)
         txt.pack(fill="both", expand=True, pady=6)
         txt.focus_set()
@@ -396,6 +517,16 @@ class Aplicativo(object):
             linhas = [l for l in linhas if l]
             d.destroy()
             lst, erros = [], []
+            if bases:
+                for l in linhas:
+                    try:
+                        (lst if os.path.isfile(l) else erros).append(l)
+                    except OSError:
+                        erros.append(l)
+                self.definir_bases(lst)
+                if erros:
+                    messagebox.showinfo(TITULO, "N\u00e3o encontrei (confira se o caminho abre no Explorador de Arquivos):\n" + "\n".join(erros))
+                return
             for l in linhas:
                 try:
                     if os.path.isdir(l):
@@ -446,10 +577,11 @@ class Aplicativo(object):
             self.ed_tam.set(s[0].tam)
             self.ed_por.set(str(s[0].por))
             self.ed_fixa.set("" if s[0].fixa is None else str(s[0].fixa))
-        elif len(s) > 1:
+        else:
             self.ed_tam.set("")
             self.ed_por.set("")
             self.ed_fixa.set("")
+        self.estado_ajustes()
 
     def aplicar(self):
         s = self.selecionados()
@@ -481,25 +613,32 @@ class Aplicativo(object):
                 m.fixa = fixa
         self.redesenhar()
 
-    def def_giro(self, girar, todos=False):
-        s = self.moldes if todos else self.selecionados()
-        if not s:
-            messagebox.showinfo(TITULO, "Selecione um ou mais arquivos na lista.")
-            return
-        for m in s:
+    def mudar_giro(self, lst, girar):
+        for m in lst:
             m.girar = girar
             (self.giram.add if girar else self.giram.discard)(nomes.base_giro(m.nome))
         self.redesenhar()
 
-    def def_deitar(self, deitar, todos=False):
-        s = self.moldes if todos else self.selecionados()
-        if not s:
-            messagebox.showinfo(TITULO, "Selecione um ou mais arquivos na lista.")
-            return
-        for m in s:
+    def mudar_deitar(self, lst, deitar):
+        for m in lst:
             m.deitar = deitar
             (self.deitam.add if deitar else self.deitam.discard)(nomes.base_giro(m.nome))
         self.redesenhar()
+
+    def def_giro(self, girar):
+        s = self.selecionados()
+        if s:
+            self.mudar_giro(s, girar)
+
+    def def_deitar(self, deitar):
+        s = self.selecionados()
+        if s:
+            self.mudar_deitar(s, deitar)
+
+    def tirar_todos(self):
+        if self.moldes and messagebox.askyesno(TITULO, "Tirar o giro de 180\u00b0 e o deitar 90\u00b0 de todas as pe\u00e7as da lista?"):
+            self.mudar_giro(self.moldes, False)
+            self.mudar_deitar(self.moldes, False)
 
     def remover(self):
         idx = set(int(i) for i in self.lista.selection())
@@ -539,6 +678,7 @@ class Aplicativo(object):
         op.minimo = self.v_pri.get() != self.opcoes_pri[1]
         op.nome = processo.limpar_nome(self.v_nome.get())
         op.pasta_saida = self.v_saida.get()
+        op.bases = list(self.bases) if self.v_modo.get() == "continuar" else []
         return op
 
     def salvar_cfg(self, op):
@@ -570,6 +710,9 @@ class Aplicativo(object):
         if not (0 < comp <= cmax):
             messagebox.showwarning(TITULO, "Comprimento m\u00e1ximo inv\u00e1lido: use de 1 a %d cm." % cmax)
             return
+        if self.v_modo.get() == "continuar" and not self.bases:
+            messagebox.showwarning(TITULO, "Escolha o encaixe j\u00e1 salvo (TIFF ou JPEG) que vai ser continuado (painel 3).")
+            return
         if not self.v_saida.get() or not os.path.isdir(self.v_saida.get()):
             messagebox.showwarning(TITULO, "Escolha a pasta de sa\u00edda (painel 3). Os TIFF e o relat\u00f3rio s\u00e3o salvos nela.")
             return
@@ -595,7 +738,7 @@ class JanelaPrevia(object):
         self.res = res
         self.salvos = []
         self.win = tk.Toplevel(raiz)
-        self.win.title("Pr\u00e9via do encaixe")
+        self.win.title("FilaMaker - pr\u00e9via do encaixe")
         try:
             self.win.state("zoomed")
         except tk.TclError:
@@ -683,9 +826,7 @@ class JanelaPrevia(object):
         if not os.path.isdir(pasta):
             messagebox.showwarning(TITULO, "A pasta de sa\u00edda n\u00e3o existe mais: " + pasta, parent=self.win)
             return
-        nomes_arq = []
-        for i in range(len(res.rolos)):
-            nomes_arq.append(processo.nome_livre(pasta, res.opcoes.nome, ".tif", nomes_arq))
+        nomes_arq = processo.nomes_para_salvar(res, pasta)
 
         def tarefa(prog, canc):
             t0 = time.time()

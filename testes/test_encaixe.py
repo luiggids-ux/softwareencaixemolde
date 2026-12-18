@@ -93,3 +93,31 @@ def test_nomes():
     d = nomes.detectar("JOAO - MANGA ESQ 16")
     assert d["tam"] == "PP" and d["lado"] == "E" and d["personal"] and d["grupo"] == "MANGA|PP"
     assert nomes.detectar("MANGA G1")["por"] == 2
+
+
+def test_continuar_encaixe_salvo():
+    """Encaixe salvo em TIFF e em JPEG recebe pecas novas nos vaos, sem encostar no que ja estava."""
+    res = _rodar(True)
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            base_tif = processo.salvar_tiff(res, len(res.rolos) - 1, os.path.join(d, "BASE.tif"))
+            base_jpg = os.path.join(d, "BASE.jpg")
+            Image.open(base_tif).save(base_jpg, quality=90, dpi=(200, 200))
+            pasta = tempfile.mkdtemp()
+            _gerar(pasta)
+            for base in (base_tif, base_jpg):
+                itens = [processo.Item(os.path.join(pasta, f), os.path.splitext(f)[0], "P", 2, False, False)
+                         for f in sorted(os.listdir(pasta)) if f.startswith("GOLA P")]
+                op = processo.Opcoes()
+                op.bases = [base]
+                op.comprimento_cm = 200
+                r2 = processo.calcular(itens, op)
+                try:
+                    assert r2.rolos[0].doc is not None and len(r2.rolos[0].itens) == 2
+                    assert processo.nomes_para_salvar(r2, d)[0] == "BASE continuado"
+                    saida = processo.salvar_tiff(r2, 0, os.path.join(d, "cont.tif"))
+                    assert Image.open(saida).size[0] == Image.open(base_tif).size[0]
+                finally:
+                    r2.limpar()
+    finally:
+        res.limpar()

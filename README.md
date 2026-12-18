@@ -1,4 +1,6 @@
-# Programa de encaixe de moldes
+# FilaMaker
+
+![FilaMaker](recursos/filamaker.png)
 
 Programa para Windows que faz o encaixe dos moldes (fila de impressão) **sem precisar do Photoshop**.
 Usa o mesmo cálculo do script `Encaixe de moldes.jsx` do repositório
@@ -6,7 +8,7 @@ Usa o mesmo cálculo do script `Encaixe de moldes.jsx` do repositório
 
 ## Como instalar
 
-1. Abra a página **Releases** deste repositório e baixe `Programa-de-encaixe-Setup.exe` (versão "ultima-versao").
+1. Abra a página **Releases** deste repositório e baixe `FilaMaker-Setup.exe` (versão "ultima-versao").
 2. Rode o Setup. Não precisa ser administrador; ele instala na sua pasta de usuário e cria o atalho.
 
 O GitHub gera um Setup novo sozinho a cada mudança no programa (aba **Actions**).
@@ -14,9 +16,13 @@ O GitHub gera um Setup novo sozinho a cada mudança no programa (aba **Actions**
 ## Como usar
 
 1. **Grade do pedido:** quantidade por tamanho (16 = PP). Vazia = cada JPEG entra 1 vez.
-2. **Peças (JPEG):** adicione os arquivos ou pastas. O tamanho, o lado (DIR/ESQ) e as "vezes por peça"
-   são lidos no nome do arquivo, como no script. Dá para girar 180°, deitar 90° e pôr quantidade manual.
-3. **Arquivo do encaixe:** largura do tecido, nome, comprimento máximo (até 825 cm) e pasta de saída.
+2. **Peças (JPEG):** adicione arquivos, pastas ou cole o caminho (vale unidade de rede e \\servidor).
+   O tamanho, o lado (DIR/ESQ) e as "vezes por peça" são lidos no nome do arquivo, como no script.
+   No quadro à direita: tamanho, vezes por peça, quantidade manual, girar 180° e deitar 90° das peças
+   selecionadas. Clicar no "Sim"/"-" da lista troca só aquela peça.
+3. **Arquivo do encaixe:** criar encaixe novo (largura e nome) ou **continuar um encaixe já salvo**
+   (TIFF ou JPEG, um ou vários da mesma largura): as peças novas entram nos espaços em branco e o
+   resultado é salvo como "<nome> continuado.tif". Comprimento máximo (até 825 cm) e pasta de saída.
 4. **Como encaixar:** espaço entre as peças (4 mm), tolerância do branco, prioridade
    (menor comprimento ou organizado), par de mangas e vãos.
 
@@ -32,7 +38,6 @@ Se estiver bom, **Salvar TIFF e relatório** grava na pasta de saída:
   deitar 90°, par de mangas, vãos, prioridade de menor comprimento, da direita para a esquerda,
   quebra em outro arquivo ao passar do comprimento máximo.
 - A saída é um TIFF pronto (uma camada só). PSD com camadas ainda não.
-- Ainda não continua um encaixe que já existe (opção "Continuar no encaixe aberto" do script).
 - Cor: o encaixe sai em Adobe RGB (1998). Se o Photoshop estiver instalado, o programa usa o mesmo
   arquivo de perfil dele (`AdobeRGB1998.icc`). JPEG com outro perfil é convertido (colorimétrico relativo);
   JPEG sem perfil é usado como está.
@@ -41,12 +46,14 @@ Se estiver bom, **Salvar TIFF e relatório** grava na pasta de saída:
 
 ```
 pip install -r requirements.txt pytest
-python "Programa de encaixe.py"
+python FilaMaker.py
 python -m pytest testes
 ```
 
 - `encaixe/calculo.py`: o cálculo do encaixe (cópia fiel do script).
 - `encaixe/imagem.py`: abre o JPEG, tira o branco, recorta e lê o formato.
+- `encaixe/existente.py`: lê um encaixe já salvo para continuar.
 - `encaixe/processo.py`: junta tudo, prévia, TIFF e relatório.
 - `encaixe/tela.py`: a tela (tkinter).
+- `recursos/`: ícone.
 - `instalador/instalador.iss` e `.github/workflows/instalador.yml`: o Setup.exe.
