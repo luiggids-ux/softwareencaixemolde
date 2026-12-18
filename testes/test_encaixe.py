@@ -1,0 +1,95 @@
+# -*- coding: utf-8 -*-
+"""Teste do encaixe com moldes de mentira: nenhuma peca encosta em outra e tudo fica dentro do tecido.
+Rodar: python -m pytest testes"""
+import os
+import sys
+import tempfile
+
+import numpy as np
+from PIL import Image, ImageDraw
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from encaixe import calculo, nomes, processo  # noqa: E402
+
+
+def _cm(v):
+    return int(v / 2.54 * 200)
+
+
+def _molde(pasta, nome, pts, w, h, cor):
+    im = Image.new("RGB", (_cm(w) + 40, _cm(h) + 40), "white")
+    ImageDraw.Draw(im).polygon([(_cm(x) + 20, _cm(y) + 20) for x, y in pts], fill=cor, outline="black", width=6)
+    caminho = os.path.join(pasta, nome + ".jpg")
+    im.save(caminho, dpi=(200, 200), quality=92)
+    return caminho
+
+
+def _gerar(pasta):
+    for t, s in (("P", 0.94), ("M", 1.0)):
+        w, h = 52 * s, 72 * s
+        _molde(pasta, "FRENTE " + t, [(0, 8), (w * .3, 0), (w * .4, 6), (w * .6, 6), (w * .7, 0), (w, 8), (w * .95, 25),
+                                      (w, h), (0, h), (w * .05, 25)], w, h, (200, 40, 40))
+        mw, mh = 40 * s, 25 * s
+        tri = [(0, mh), (mw * .1, mh * .3), (mw * .5, 0), (mw * .9, mh * .3), (mw, mh)]
+        _molde(pasta, "MANGA DIR " + t, tri, mw, mh, (40, 160, 40))
+        _molde(pasta, "MANGA ESQ " + t, tri, mw, mh, (40, 160, 40))
+        _molde(pasta, "GOLA " + t, [(0, 0), (42 * s, 0), (42 * s, 6), (0, 6)], 42 * s, 6, (220, 180, 0))
+
+
+def _rodar(minimo):
+    pasta = tempfile.mkdtemp()
+    _gerar(pasta)
+    grade = {"P": 3, "M": 4}
+    itens = []
+    for f in sorted(os.listdir(pasta)):
+        nome = os.path.splitext(f)[0]
+        d = nomes.detectar(nome)
+        itens.append(processo.Item(os.path.join(pasta, f), nome, d["tam"], grade[d["tam"]] * d["por"], False, False))
+    op = processo.Opcoes()
+    op.minimo = minimo
+    op.comprimento_cm = 200
+    return processo.calcular(itens, op)
+
+
+def _conferir(res):
+    total = sum(len(r.itens) for r in res.rolos)
+    assert total == 28 and not res.falhas
+    for rolo in res.rolos:
+        assert rolo.ext * calculo.CELULA <= round(200 / 2.54 * 200)
+        mapa = np.zeros((rolo.ext + 5, res.W), dtype=np.int32)
+        for (p, x, y) in rolo.itens:
+            assert 0 <= x and x + p.pw <= res.W
+            for c in range(p.pw):
+                if p.top[c] >= 0:
+                    col = mapa[y + p.top[c]:y + p.bot[c] + 1, x + c]
+                    assert not col.any(), "pecas sobrepostas"
+                    col[:] = 1
+
+
+def test_menor_comprimento():
+    res = _rodar(True)
+    try:
+        _conferir(res)
+        with tempfile.TemporaryDirectory() as d:
+            cam = processo.salvar_tiff(res, 0, os.path.join(d, "t.tif"))
+            import tifffile
+            with tifffile.TiffFile(cam) as tf:
+                pg = tf.pages[0]
+                assert pg.shape == (res.rolos[0].ext * calculo.CELULA, res.larguraPx, 3)
+                assert 34675 in pg.tags   # perfil de cor
+    finally:
+        res.limpar()
+
+
+def test_organizado():
+    res = _rodar(False)
+    try:
+        _conferir(res)
+    finally:
+        res.limpar()
+
+
+def test_nomes():
+    d = nomes.detectar("JOAO - MANGA ESQ 16")
+    assert d["tam"] == "PP" and d["lado"] == "E" and d["personal"] and d["grupo"] == "MANGA|PP"
+    assert nomes.detectar("MANGA G1")["por"] == 2
