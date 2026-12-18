@@ -35,4 +35,4 @@ Name: "{group}\Programa de encaixe"; Filename: "{app}\Programa de encaixe.exe"
 Name: "{userdesktop}\Programa de encaixe"; Filename: "{app}\Programa de encaixe.exe"; Tasks: atalho
 
 [Run]
-Filename: "{app}\Programa de encaixe.exe"; Description: "Abrir o Programa de encaixe"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Programa de encaixe.exe"; Description: "Abrir o Programa de encaixe"; Flags: nowait postinstall skipifsilent runasoriginaluser

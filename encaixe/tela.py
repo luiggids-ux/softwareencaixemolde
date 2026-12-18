@@ -198,8 +198,9 @@ class Aplicativo(object):
         ga.pack(fill="x", pady=(6, 0))
         ttk.Button(ga, text="Adicionar arquivos...", command=self.add_arquivos).pack(side="left")
         ttk.Button(ga, text="Adicionar pasta (com subpastas)...", command=self.add_pasta).pack(side="left", padx=4)
-        ttk.Button(ga, text="Remover selecionados", command=self.remover).pack(side="left")
-        ttk.Button(ga, text="Limpar lista", command=self.limpar).pack(side="left", padx=4)
+        ttk.Button(ga, text="Colar caminho...", command=self.colar_caminho).pack(side="left")
+        ttk.Button(ga, text="Remover selecionados", command=self.remover).pack(side="left", padx=4)
+        ttk.Button(ga, text="Limpar lista", command=self.limpar).pack(side="left")
 
         ge = ttk.Frame(pl)
         ge.pack(fill="x", pady=(6, 0))
@@ -259,7 +260,7 @@ class Aplicativo(object):
         linha = ttk.Frame(po)
         linha.pack(fill="x")
         ttk.Label(linha, text="Pasta de sa\u00edda:").pack(side="left")
-        ttk.Entry(linha, textvariable=self.v_saida, width=40, state="readonly").pack(side="left", padx=2, fill="x", expand=True)
+        ttk.Entry(linha, textvariable=self.v_saida, width=40).pack(side="left", padx=2, fill="x", expand=True)
         ttk.Button(linha, text="Escolher...", command=self.escolher_saida).pack(side="left")
 
         pc = ttk.LabelFrame(baixo, text="4. Como encaixar", padding=8)
@@ -357,26 +358,77 @@ class Aplicativo(object):
     def add_arquivos(self):
         fs = filedialog.askopenfilenames(title="Escolha os JPEG das pe\u00e7as",
                                          filetypes=[("JPEG", "*.jpg *.jpeg *.jpe"), ("Todos", "*.*")],
-                                         initialdir=self.cfg.get("ultimaPasta") or None)
+                                         initialdir=self.pasta_inicial())
         if fs:
             self.cfg["ultimaPasta"] = os.path.dirname(fs[0])
             self.adicionar(list(fs))
+
+    def pasta_inicial(self):
+        p = self.cfg.get("ultimaPasta") or ""
+        try:
+            return p if p and os.path.isdir(p) else None
+        except OSError:
+            return None
+
+    def jpegs_da_pasta(self, p):
+        lst = []
+        for raiz, _, arqs in os.walk(p):
+            for a in arqs:
+                if eh_jpeg(a):
+                    lst.append(os.path.join(raiz, a))
+        return sorted(lst)
+
+    def colar_caminho(self):
+        """Pasta ou JPEG digitado/colado (ex.: Z:\\PEDIDOS\\123 ou \\\\servidor\\pasta), sem a janela do Windows."""
+        d = tk.Toplevel(self.raiz)
+        d.title("Colar caminho")
+        d.transient(self.raiz)
+        f = ttk.Frame(d, padding=12)
+        f.pack(fill="both", expand=True)
+        ttk.Label(f, text="Cole o caminho de uma pasta (as subpastas entram tamb\u00e9m) ou de um JPEG.\n"
+                          "Pode colar v\u00e1rios, um por linha. Ex.: Z:\\PEDIDOS\\123  ou  \\\\servidor\\pasta").pack(anchor="w")
+        txt = tk.Text(f, width=80, height=6)
+        txt.pack(fill="both", expand=True, pady=6)
+        txt.focus_set()
+
+        def ok():
+            linhas = [l.strip().strip('"').strip() for l in txt.get("1.0", "end").splitlines()]
+            linhas = [l for l in linhas if l]
+            d.destroy()
+            lst, erros = [], []
+            for l in linhas:
+                try:
+                    if os.path.isdir(l):
+                        lst.extend(self.jpegs_da_pasta(l))
+                        self.cfg["ultimaPasta"] = l
+                    elif os.path.isfile(l):
+                        lst.append(l)
+                    else:
+                        erros.append(l)
+                except OSError:
+                    erros.append(l)
+            n = self.adicionar(lst)
+            msg = "%d JPEG novo(s) adicionado(s)." % n
+            if erros:
+                msg += "\n\nN\u00e3o encontrei (confira se o caminho abre no Explorador de Arquivos):\n" + "\n".join(erros)
+            messagebox.showinfo(TITULO, msg)
+
+        b = ttk.Frame(f)
+        b.pack()
+        ttk.Button(b, text="Adicionar", command=ok).pack(side="left", padx=4)
+        ttk.Button(b, text="Cancelar", command=d.destroy).pack(side="left")
+        d.grab_set()
 
     def add_pasta(self):
         total = 0
         pastas = 0
         while True:
             p = filedialog.askdirectory(title="Escolha a pasta com os JPEG (as subpastas entram tamb\u00e9m)",
-                                        initialdir=self.cfg.get("ultimaPasta") or None)
+                                        initialdir=self.pasta_inicial())
             if not p:
                 break
             self.cfg["ultimaPasta"] = os.path.dirname(p)
-            lst = []
-            for raiz, _, arqs in os.walk(p):
-                for a in arqs:
-                    if eh_jpeg(a):
-                        lst.append(os.path.join(raiz, a))
-            n = self.adicionar(sorted(lst))
+            n = self.adicionar(self.jpegs_da_pasta(p))
             total += n
             pastas += 1
             if not messagebox.askyesno(TITULO, "%s: %d JPEG novo(s) adicionado(s).\n\nQuer adicionar outra pasta?" % (
@@ -466,7 +518,7 @@ class Aplicativo(object):
 
     def escolher_saida(self):
         p = filedialog.askdirectory(title="Pasta de sa\u00edda (onde ficam os TIFF e o relat\u00f3rio)",
-                                    initialdir=self.v_saida.get() or None)
+                                    initialdir=self.v_saida.get() if os.path.isdir(self.v_saida.get()) else None)
         if p:
             self.v_saida.set(os.path.normpath(p))
 
