@@ -147,6 +147,8 @@ class Aplicativo(object):
         self.moldes = []
         self.giram = set(self.cfg.get("giram", []))
         self.deitam = set(self.cfg.get("deitam", []))
+        self.continuando = None      # Resultado ja calculado que vai receber pecas novas
+        self.guardado = None         # lista e grade de antes de adicionar pecas
         raiz.title(TITULO + " " + processo.VERSAO + " - encaixe de moldes")
         self.logo = None
         try:
@@ -187,8 +189,17 @@ class Aplicativo(object):
         rodape.pack(side="bottom", fill="x")
         ttk.Button(rodape, text="Calcular encaixe", style="Grande.TButton", command=self.calcular).pack()
 
+        # faixa que aparece quando as pecas novas vao para um encaixe ja calculado
+        self.faixa = tk.Frame(r, background="#fff4d6", padx=12, pady=6)
+        self.lbl_faixa = tk.Label(self.faixa, text="", background="#fff4d6", foreground="#5a4200",
+                                  font=("Segoe UI", 10, "bold"), justify="left")
+        self.lbl_faixa.pack(side="left")
+        ttk.Button(self.faixa, text="Desistir de adicionar", command=self.desistir_adicionar).pack(side="right")
+        ttk.Button(self.faixa, text="Voltar \u00e0 pr\u00e9via", command=self.voltar_previa).pack(side="right", padx=6)
+
         principal = ttk.Frame(r, padding=(12, 6, 12, 0))
         principal.pack(fill="both", expand=True)
+        self.principal = principal
 
         # 1. grade
         pg = ttk.LabelFrame(principal, text=" 1. Grade do pedido ", style="Passo.TLabelframe", padding=8)
@@ -340,6 +351,46 @@ class Aplicativo(object):
         ttk.Checkbutton(pc, text="Encaixar pe\u00e7as nos v\u00e3os das outras", variable=self.v_vaos).pack(anchor="w")
         ttk.Label(pc, text="As fileiras come\u00e7am na DIREITA (a sobra fica do lado esquerdo).",
                   style="Dica.TLabel").pack(anchor="w")
+
+    # ------------------------------------------------------------ adicionar pecas ao encaixe calculado
+    def adicionar_ao_encaixe(self, res):
+        self.continuando = res
+        self.guardado = (self.moldes, {t: v.get() for t, v in self.campos.items()})
+        self.moldes = []
+        for v in self.campos.values():
+            v.set("")
+        tot = sum(calculo.cm(r.ext) for r in res.rolos)
+        self.lbl_faixa.config(text="Adicionando pe\u00e7as aos %d encaixe(s) j\u00e1 calculados (%s cm). "
+                                   "Coloque s\u00f3 as pe\u00e7as NOVAS na lista e clique em Calcular encaixe:\n"
+                                   "elas entram nos espa\u00e7os em branco do encaixe 1, depois do 2..., e o que sobrar vai para um arquivo novo." % (
+                                       len(res.rolos), ("%.1f" % tot).replace(".", ",")))
+        self.faixa.pack(fill="x", before=self.principal)
+        self.redesenhar()
+
+    def _sair_adicionar(self, restaurar):
+        self.faixa.pack_forget()
+        if restaurar and self.guardado is not None:
+            self.moldes, g = self.guardado
+            for t, v in g.items():
+                self.campos[t].set(v)
+        self.guardado = None
+        self.continuando = None
+        self.redesenhar()
+
+    def voltar_previa(self):
+        res = self.continuando
+        self._sair_adicionar(True)
+        if res is not None:
+            JanelaPrevia(self.raiz, res, self)
+
+    def desistir_adicionar(self):
+        res = self.continuando
+        if res is not None and not messagebox.askyesno(
+                TITULO, "Desistir de adicionar pe\u00e7as? O encaixe calculado antes ser\u00e1 descartado (n\u00e3o foi salvo)."):
+            return
+        if res is not None:
+            res.limpar()
+        self._sair_adicionar(True)
 
     def estado_modo(self):
         cont = self.v_modo.get() == "continuar"
@@ -710,7 +761,7 @@ class Aplicativo(object):
         if not (0 < comp <= cmax):
             messagebox.showwarning(TITULO, "Comprimento m\u00e1ximo inv\u00e1lido: use de 1 a %d cm." % cmax)
             return
-        if self.v_modo.get() == "continuar" and not self.bases:
+        if self.continuando is None and self.v_modo.get() == "continuar" and not self.bases:
             messagebox.showwarning(TITULO, "Escolha o encaixe j\u00e1 salvo (TIFF ou JPEG) que vai ser continuado (painel 3).")
             return
         if not self.v_saida.get() or not os.path.isdir(self.v_saida.get()):
@@ -723,19 +774,27 @@ class Aplicativo(object):
         self.salvar_cfg(op)
         itens = [processo.Item(m.arquivo, m.nome, m.tam, self.qtd_de(m, g), m.girar, m.deitar) for m in self.moldes]
 
+        anterior = self.continuando
+
         def fim(tipo, r, det):
             if tipo == "fim":
-                JanelaPrevia(self.raiz, r)
+                if anterior is not None and self.continuando is anterior:
+                    self.faixa.pack_forget()
+                    self.continuando = None
+                    self.guardado = None
+                JanelaPrevia(self.raiz, r, self)
             elif tipo == "erro":
                 messagebox.showerror(TITULO, "Erro ao calcular:\n%s\n\n%s" % (r, det[-1500:]))
 
-        Trabalho(self.raiz, "Calculando o encaixe", lambda prog, canc: processo.calcular(itens, op, prog, canc), fim)
+        Trabalho(self.raiz, "Calculando o encaixe",
+                 lambda prog, canc: processo.calcular(itens, op, prog, canc, anterior=anterior), fim)
 
 
 class JanelaPrevia(object):
-    def __init__(self, raiz, res):
+    def __init__(self, raiz, res, app=None):
         self.raiz = raiz
         self.res = res
+        self.app = app
         self.salvos = []
         self.win = tk.Toplevel(raiz)
         self.win.title("FilaMaker - pr\u00e9via do encaixe")
@@ -756,11 +815,13 @@ class JanelaPrevia(object):
         self.lbl.pack(side="left", padx=10)
         self.bt_prox = ttk.Button(topo, text="Pr\u00f3ximo >", command=lambda: self.ir(1))
         self.bt_prox.pack(side="left")
-        ttk.Button(topo, text="Menos zoom", command=lambda: self.mudar_zoom(1 / 1.5)).pack(side="left", padx=(20, 2))
-        ttk.Button(topo, text="Mais zoom", command=lambda: self.mudar_zoom(1.5)).pack(side="left")
+        ttk.Button(topo, text="Zoom \u2212", command=lambda: self.mudar_zoom(1 / 1.5)).pack(side="left", padx=(20, 2))
+        ttk.Button(topo, text="Zoom +", command=lambda: self.mudar_zoom(1.5)).pack(side="left")
         ttk.Button(topo, text="Fechar", command=self.fechar).pack(side="right")
-        self.bt_salvar = ttk.Button(topo, text="Salvar TIFF e relat\u00f3rio", command=self.salvar)
+        self.bt_salvar = ttk.Button(topo, text="Salvar TIFF", command=self.salvar)
         self.bt_salvar.pack(side="right", padx=6)
+        if app is not None:
+            ttk.Button(topo, text="+ Adicionar pe\u00e7as", command=self.adicionar).pack(side="right", padx=6)
 
         meio = ttk.Frame(self.win)
         meio.pack(fill="both", expand=True)
@@ -858,6 +919,11 @@ class JanelaPrevia(object):
                 messagebox.showerror(TITULO, "Erro ao salvar:\n%s\n\n%s" % (r, det[-1500:]), parent=self.win)
 
         Trabalho(self.win, "Salvando o encaixe", tarefa, fim)
+
+    def adicionar(self):
+        """Volta para a tela principal para escolher as pecas novas, sem perder este encaixe."""
+        self.win.destroy()
+        self.app.adicionar_ao_encaixe(self.res)
 
     def fechar(self):
         self.res.limpar()

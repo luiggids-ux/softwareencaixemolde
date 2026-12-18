@@ -14,7 +14,7 @@ from . import calculo, existente, imagem, nomes, perfil_cor
 from .calculo import CELULA, DPI, LIMITE_PX
 
 DA_DIREITA = True          # o encaixe comeca encostado na DIREITA e vai para a esquerda
-VERSAO = "1.1.0"
+VERSAO = "1.2.0"
 
 
 class Opcoes(object):
@@ -75,14 +75,18 @@ class Resultado(object):
         self.itens = []
         self.opcoes = None
         self.pasta_tmp = ""
+        self.novos = None          # uid das pecas novas (quando foram adicionadas a um encaixe ja calculado)
+        self.anteriores = []       # itens dos calculos anteriores (adicionar pecas)
 
     def limpar(self):
         if self.pasta_tmp and os.path.isdir(self.pasta_tmp):
             shutil.rmtree(self.pasta_tmp, ignore_errors=True)
 
 
-def calcular(itens, op, progresso=None, cancelado=None):
-    """Prepara os moldes e calcula o encaixe. progresso(texto, pct). cancelado() -> True para parar."""
+def calcular(itens, op, progresso=None, cancelado=None, anterior=None):
+    """Prepara os moldes e calcula o encaixe. progresso(texto, pct). cancelado() -> True para parar.
+    anterior: um Resultado ja calculado; as pecas novas entram nos espacos em branco dos encaixes dele
+    (do primeiro ao ultimo), sem mexer no que ja esta, e o que sobrar vai para arquivos novos."""
     def mostrar(txt, pct):
         if cancelado and cancelado():
             raise calculo.Cancelado()
@@ -91,8 +95,16 @@ def calcular(itens, op, progresso=None, cancelado=None):
 
     res = Resultado()
     res.itens = itens
+    if anterior is not None:
+        # mesma largura, espaco, vaos e nome do encaixe ja calculado
+        a = anterior.opcoes
+        op.largura_cm, op.espaco_mm, op.vaos, op.nome, op.bases = a.largura_cm, a.espaco_mm, a.vaos, a.nome, []
+        res.moldes = dict(anterior.moldes)
+        res.anteriores = anterior.anteriores + anterior.itens
+        res.problemas = list(anterior.problemas)
+        res.fora_fila = list(anterior.fora_fila)
     res.opcoes = op
-    res.pasta_tmp = tempfile.mkdtemp(prefix="filamaker_")
+    res.pasta_tmp = anterior.pasta_tmp if anterior is not None else tempfile.mkdtemp(prefix="filamaker_")
     icc, origem = perfil_cor.carregar_perfil()
     res.icc = icc
     res.perfil_origem = origem
@@ -120,7 +132,11 @@ def calcular(itens, op, progresso=None, cancelado=None):
                     "Lendo o que j\u00e1 est\u00e1 em %s (%d de %d): %d%%" % (os.path.basename(cam), nb + 1, len(op.bases), pct), 1))
                 docs.append(ex)
             res.larguraPx = docs[0].largura
+        if anterior is not None:
+            res.larguraPx = anterior.larguraPx
         res.W = W = res.larguraPx // CELULA
+        if anterior is not None:
+            inicial = [r.clonar() for r in anterior.rolos]
         if op.bases:
             fol0 = calculo.tabela_folga(op.espaco_mm / 25.4 * DPI)
             inicial = [ex.rolo(fol0, W, not op.vaos, DA_DIREITA) for ex in docs]
@@ -133,7 +149,8 @@ def calcular(itens, op, progresso=None, cancelado=None):
                 continue
             mostrar("Lendo " + it.nome + " (" + str(i + 1) + " de " + str(n) + ")", 2 + int(48 * i / max(1, n)))
             try:
-                m = imagem.preparar_molde(it.arquivo, it.nome, op.tolerancia, it.deitar, icc, res.pasta_tmp, i)
+                m = imagem.preparar_molde(it.arquivo, it.nome, op.tolerancia, it.deitar, icc, res.pasta_tmp,
+                                          len(res.moldes) + i + 1000 * len(res.anteriores))
             except calculo.Cancelado:
                 raise
             except MemoryError:
@@ -144,7 +161,12 @@ def calcular(itens, op, progresso=None, cancelado=None):
                 continue
             if m.aviso:
                 res.problemas.append(it.nome + ": " + m.aviso)
-            res.moldes[it.nome] = m
+            chave_m = it.nome
+            k = 2
+            while chave_m in res.moldes:
+                chave_m = "%s (%d)" % (it.nome, k)
+                k += 1
+            res.moldes[chave_m] = m
             forma = calculo.Forma(m.topo, m.base)
             if it.girar:
                 forma = calculo.girar_forma(forma)
@@ -159,7 +181,7 @@ def calcular(itens, op, progresso=None, cancelado=None):
             forma.ordTam = nomes.ordem_tam(it.tam)
             forma.lpx = m.lpx
             forma.hpx = m.hpx
-            forma.molde = it.nome
+            forma.molde = chave_m
             for _ in range(it.q):
                 pecas.append(forma.copia())
         res.t_importar = time.time() - inicio
@@ -178,6 +200,10 @@ def calcular(itens, op, progresso=None, cancelado=None):
         r = calculo.empacotar_encaixe(pecas, W, fol, maxRows, aviso, inicial, op.vaos, op.minimo)
         res.rolos = r["rolos"]
         res.falhas = r["falhas"]
+        if anterior is not None:
+            res.novos = set(p.uid for p in pecas)
+            res.t_importar += anterior.t_importar
+            res.t_calcular += anterior.t_calcular
         cont = {}
         for p in res.falhas:
             cont[p.nome] = cont.get(p.nome, 0) + 1
@@ -187,7 +213,8 @@ def calcular(itens, op, progresso=None, cancelado=None):
         mostrar("Pronto", 100)
         return res
     except BaseException:
-        res.limpar()
+        if anterior is None:
+            res.limpar()
         raise
 
 
@@ -362,13 +389,15 @@ def relatorio(res, nomes_arquivos, t_salvar=0.0):
     total_cm = 0.0
     for i, rolo in enumerate(res.rolos):
         giradas = sum(1 for (p, _, _) in rolo.itens if p.girada)
+        novas = sum(1 for (p, _, _) in rolo.itens if p.uid in res.novos) if res.novos is not None else 0
         c = calculo.cm(rolo.ext)
         total_cm += c
         nome = nomes_arquivos[i] if i < len(nomes_arquivos) else ("Encaixe %d" % (i + 1))
         if rolo.doc is not None:
             nome += " (continua\u00e7\u00e3o de " + rolo.doc.nome + ", s\u00f3 as pe\u00e7as novas)"
-        L.append("%s: +%d pe\u00e7a(s)%s, %s cm de comprimento" % (
-            nome, len(rolo.itens), (" (%d girada(s) 180\u00b0)" % giradas) if giradas else "", ("%.1f" % c).replace(".", ",")))
+        L.append("%s: +%d pe\u00e7a(s)%s%s, %s cm de comprimento" % (
+            nome, len(rolo.itens), (" (%d adicionada(s) agora)" % novas) if res.novos is not None else "",
+            (" (%d girada(s) 180\u00b0)" % giradas) if giradas else "", ("%.1f" % c).replace(".", ",")))
         cont = {}
         ordem = {}
         for (p, _, _) in rolo.itens:
@@ -397,6 +426,12 @@ def relatorio(res, nomes_arquivos, t_salvar=0.0):
             L.append(" - " + p)
     L.append("")
     L.append("MOLDES DO PEDIDO (tamanho - quantidade):")
+    if res.anteriores:
+        for it in res.anteriores:
+            L.append(" - %s  |  %s  |  %d%s%s" % (it.nome, it.tam or "?", it.q,
+                                                 "  |  deitada 90\u00b0" if it.deitar else "",
+                                                 "  |  girada 180\u00b0" if it.girar else ""))
+        L.append("PE\u00c7AS ADICIONADAS DEPOIS:")
     for it in res.itens:
         L.append(" - %s  |  %s  |  %d%s%s" % (it.nome, it.tam or "?", it.q,
                                              "  |  deitada 90\u00b0" if it.deitar else "",

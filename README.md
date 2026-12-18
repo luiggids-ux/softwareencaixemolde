@@ -27,7 +27,11 @@ O GitHub gera um Setup novo sozinho a cada mudança no programa (aba **Actions**
    (menor comprimento ou organizado), par de mangas e vãos.
 
 Clique em **Calcular encaixe**. Abre a **prévia** de cada encaixe com o relatório ao lado.
-Se estiver bom, **Salvar TIFF e relatório** grava na pasta de saída:
+Faltou peça? Na prévia, **+ Adicionar peças**: coloque só as peças novas na lista e calcule de novo.
+Elas entram nos espaços em branco do encaixe 1, depois do 2, e assim por diante, sem mexer nas peças
+que já estavam; o que sobrar vai para um arquivo novo.
+
+Se estiver bom, **Salvar TIFF** grava na pasta de saída:
 
 - `ENCAIXE 01.tif`, `ENCAIXE 02.tif`... em 200 DPI, Adobe RGB (1998), compressão ZIP;
 - o relatório `.txt` com as peças de cada encaixe e o comprimento total.

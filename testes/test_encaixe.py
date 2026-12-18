@@ -121,3 +121,41 @@ def test_continuar_encaixe_salvo():
                     r2.limpar()
     finally:
         res.limpar()
+
+
+def test_adicionar_pecas_ao_encaixe_calculado():
+    """Pecas novas entram nos vaos dos encaixes ja calculados, sem mexer nas que ja estavam."""
+    res = _rodar(True)
+    try:
+        antes = [[(p.uid, x, y) for (p, x, y) in r.itens] for r in res.rolos]
+        pasta = tempfile.mkdtemp()
+        _gerar(pasta)
+        itens = [processo.Item(os.path.join(pasta, "GOLA M.jpg"), "GOLA M", "M", 6, False, False),
+                 processo.Item(os.path.join(pasta, "FRENTE M.jpg"), "FRENTE M", "M", 3, True, False)]
+        op = processo.Opcoes()
+        op.comprimento_cm = 200
+        r2 = processo.calcular(itens, op, anterior=res)
+        assert r2.pasta_tmp == res.pasta_tmp
+        for i, lst in enumerate(antes):
+            depois = [(p.uid, x, y) for (p, x, y) in r2.rolos[i].itens if p.uid not in r2.novos]
+            assert depois == lst, "pecas antigas mudaram de lugar"
+        assert sum(len(r.itens) for r in r2.rolos) == 28 + 9
+        res2 = res
+        res = r2
+        _conferir_sem_sobrepor(r2)
+        assert res2.rolos[0].itens == [(p, x, y) for (p, x, y) in res2.rolos[0].itens]
+        rel = "\n".join(processo.relatorio(r2, ["A", "B", "C"]))
+        assert "adicionada(s) agora" in rel and "PE\u00c7AS ADICIONADAS DEPOIS" in rel
+    finally:
+        res.limpar()
+
+
+def _conferir_sem_sobrepor(res):
+    for rolo in res.rolos:
+        mapa = np.zeros((rolo.ext + 5, res.W), dtype=np.int32)
+        for (p, x, y) in rolo.itens:
+            for c in range(p.pw):
+                if p.top[c] >= 0:
+                    col = mapa[y + p.top[c]:y + p.bot[c] + 1, x + c]
+                    assert not col.any(), "pecas sobrepostas"
+                    col[:] = 1
