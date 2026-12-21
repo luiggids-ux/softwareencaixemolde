@@ -34,10 +34,10 @@ def _final(img, tam):
     return img.resize((tam, tam), Image.Resampling.LANCZOS)
 
 
-def girar(tam=22):
+def girar(tam=22, cor=AZUL):
     s = tam * 4
     img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    _seta_circular(ImageDraw.Draw(img), s, AZUL)
+    _seta_circular(ImageDraw.Draw(img), s, cor)
     return _final(img, tam)
 
 

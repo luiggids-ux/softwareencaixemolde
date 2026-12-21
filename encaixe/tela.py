@@ -13,7 +13,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageTk
 
-from . import calculo, icones, nomes, processo
+from . import calculo, icones, nomes, processo, tema
 from .calculo import DPI as DPI_ARQ
 
 TOTAL_CONFIRMAR = 500
@@ -225,14 +225,9 @@ class Aplicativo(object):
     # ------------------------------------------------------------ tela
     def montar(self):
         r = self.raiz
-        est = ttk.Style(r)
-        est.configure("Titulo.TLabel", font=("Segoe UI", 13, "bold"), foreground="#1d3557")
-        est.configure("Passo.TLabelframe.Label", font=("Segoe UI", 9, "bold"), foreground="#1d3557")
-        est.configure("Barra.TButton", padding=(8, 5))
-        est.configure("Principal.TButton", font=("Segoe UI", 10, "bold"), padding=(12, 5))
-        est.configure("Dica.TLabel", foreground="#666")
-        est.configure("Aviso.TLabel", foreground="#b00020")
-        est.configure("Info.TLabel", font=("Segoe UI", 10, "bold"))
+        self.tema_claro = ttk.Style(r).theme_use()
+        self.escuro = bool(self.cfg.get("escuro", False))
+        self.cor = tema.aplicar(r, self.escuro, self.tema_claro)
 
         # ---------- barra de ferramentas (como no Edge Print) ----------
         barra = ttk.Frame(r, padding=(8, 6, 8, 6))
@@ -262,16 +257,20 @@ class Aplicativo(object):
         ttk.Separator(r).pack(fill="x")
 
         # faixa que aparece quando as pecas novas vao para um encaixe ja calculado
-        self.faixa = tk.Frame(r, background="#fff4d6", padx=12, pady=5)
-        self.lbl_faixa = tk.Label(self.faixa, text="", background="#fff4d6", foreground="#5a4200",
+        self.faixa = tk.Frame(r, padx=12, pady=5)
+        self.lbl_faixa = tk.Label(self.faixa, text="",
                                   font=("Segoe UI", 9, "bold"), justify="left")
         self.lbl_faixa.pack(side="left")
         ttk.Button(self.faixa, text="Desistir de adicionar", command=self.desistir_adicionar).pack(side="right")
         ttk.Button(self.faixa, text="Voltar ao encaixe", command=self.voltar_previa).pack(side="right", padx=6)
 
         # barra de status embaixo
-        self.status = ttk.Label(r, text="", relief="sunken", anchor="w", padding=(8, 2))
-        self.status.pack(side="bottom", fill="x")
+        rod = ttk.Frame(r)
+        rod.pack(side="bottom", fill="x")
+        self.bt_tema = ttk.Button(rod, text="", command=self.trocar_tema)
+        self.bt_tema.pack(side="right", padx=4, pady=1)
+        self.status = ttk.Label(rod, text="", relief="sunken", anchor="w", padding=(8, 2))
+        self.status.pack(side="left", fill="x", expand=True)
 
         corpo = ttk.PanedWindow(r, orient="horizontal")
         corpo.pack(fill="both", expand=True)
@@ -285,6 +284,7 @@ class Aplicativo(object):
         self.montar_esquerda(esq)
         self.montar_meio(meio)
         self.montar_direita(dirp)
+        self.pintar()
 
     def montar_esquerda(self, esq):
         r = self.raiz
@@ -319,12 +319,10 @@ class Aplicativo(object):
         self.lista = ttk.Treeview(fa, columns=cols, show="tree headings", selectmode="extended", height=6)
         self.lista.heading("#0", text="Arquivo")
         self.lista.column("#0", width=150, minwidth=80)
-        for c, t, w in (("tam", "Tam.", 38), ("por", "Vezes", 44), ("qtd", "Qtd.", 84),
+        for c, t, w in (("tam", "Tam.", 44), ("por", "Vezes", 52), ("qtd", "Qtd.", 84),
                         ("rot", "Rota\u00e7\u00e3o", 70)):
             self.lista.heading(c, text=t)
             self.lista.column(c, width=w, minwidth=w, anchor="center", stretch=False)
-        self.lista.tag_configure("zero", foreground="#999")
-        self.lista.tag_configure("semtam", foreground="#b00020")
         sb = ttk.Scrollbar(fa, orient="vertical", command=self.lista.yview)
         self.lista.configure(yscrollcommand=sb.set)
         self.lista.pack(side="left", fill="both", expand=True)
@@ -345,16 +343,13 @@ class Aplicativo(object):
         aj.pack(fill="x", pady=(6, 0))
         self.lbl_sel = ttk.Label(aj, text="Nenhuma selecionada", style="Dica.TLabel")
         self.lbl_sel.grid(row=0, column=0, columnspan=6, sticky="w")
-        self.ic_girar = ImageTk.PhotoImage(icones.girar(22))
-        self.ic_tirar = ImageTk.PhotoImage(icones.tirar_giro(22))
-        self.ic_lixo = ImageTk.PhotoImage(icones.lixeira(22))
         lp = ttk.Frame(aj)
         lp.grid(row=1, column=0, sticky="w", pady=(4, 0))
-        self.bt_girar = ttk.Button(lp, image=self.ic_girar, command=self.alternar_rotacao)
+        self.bt_girar = ttk.Button(lp, command=self.alternar_rotacao)
         self.bt_girar.pack(side="left")
-        self.bt_tirar = ttk.Button(lp, image=self.ic_tirar, command=self.tirar_rotacao)
+        self.bt_tirar = ttk.Button(lp, command=self.tirar_rotacao)
         self.bt_tirar.pack(side="left", padx=(4, 0))
-        self.bt_lixo = ttk.Button(lp, image=self.ic_lixo, command=self.remover)
+        self.bt_lixo = ttk.Button(lp, command=self.remover)
         self.bt_lixo.pack(side="left", padx=(4, 0))
         Dica(self.bt_girar, "Girar: cada clique alterna entre 180\u00b0 e 90\u00b0")
         Dica(self.bt_tirar, "Tirar a rota\u00e7\u00e3o")
@@ -387,14 +382,15 @@ class Aplicativo(object):
         ttk.Button(cab, text="\u2212", width=3, command=lambda: self.mudar_zoom(1 / 1.4)).pack(side="right")
         grade = ttk.Frame(meio)
         grade.pack(fill="both", expand=True)
-        canto = tk.Canvas(grade, width=R + 8, height=R, background="#e8e8e8", highlightthickness=0)
+        canto = tk.Canvas(grade, width=R + 8, height=R, highlightthickness=0)
         canto.grid(row=0, column=0, sticky="nsew")
-        canto.create_text((R + 8) // 2, R // 2, text="cm", fill="#666", font=("Segoe UI", 7))
-        self.regua_x = tk.Canvas(grade, height=R, background="#e8e8e8", highlightthickness=0)
+        self.txt_canto = canto.create_text((R + 8) // 2, R // 2, text="cm", font=("Segoe UI", 7))
+        self.canto = canto
+        self.regua_x = tk.Canvas(grade, height=R, highlightthickness=0)
         self.regua_x.grid(row=0, column=1, sticky="ew")
-        self.regua_y = tk.Canvas(grade, width=R + 8, background="#e8e8e8", highlightthickness=0)
+        self.regua_y = tk.Canvas(grade, width=R + 8, highlightthickness=0)
         self.regua_y.grid(row=1, column=0, sticky="ns")
-        self.canvas = tk.Canvas(grade, background="#6b6b6b", highlightthickness=0)
+        self.canvas = tk.Canvas(grade, highlightthickness=0)
         self.canvas.grid(row=1, column=1, sticky="nsew")
         sy = ttk.Scrollbar(grade, orient="vertical", command=self.rolar_y)
         sy.grid(row=1, column=2, sticky="ns")
@@ -496,6 +492,44 @@ class Aplicativo(object):
         sr.pack(side="right", fill="y")
         self.texto.pack(fill="both", expand=True)
 
+    # ------------------------------------------------------------ aparencia clara / escura
+    def trocar_tema(self):
+        self.escuro = not self.escuro
+        self.cfg["escuro"] = self.escuro
+        gravar_cfg(self.cfg)
+        self.cor = tema.aplicar(self.raiz, self.escuro, self.tema_claro)
+        self.pintar()
+        self.desenhar_previa()
+
+    def pintar_texto(self, t):
+        if self.escuro:
+            t.configure(background=self.cor["campo"], foreground=self.cor["texto"], insertbackground=self.cor["texto"],
+                        selectbackground=self.cor["selecao"], highlightthickness=0, relief="flat")
+        else:
+            t.configure(background="#ffffff", foreground="#000000", insertbackground="#000000",
+                        selectbackground="#0078d7", highlightthickness=1, relief="sunken")
+
+    def pintar(self):
+        """Cores dos widgets que o tema do ttk nao alcanca."""
+        c = self.cor
+        self.bt_tema.config(text="\u2600 Modo claro" if self.escuro else "\U0001F319 Modo escuro")
+        for cv in (self.canto, self.regua_x, self.regua_y):
+            cv.configure(background=c["regua"])
+        self.canto.itemconfigure(self.txt_canto, fill=c["dica"])
+        self.canvas.configure(background=c["previa"])
+        self.faixa.configure(background=c["faixa"])
+        self.lbl_faixa.configure(background=c["faixa"], foreground=c["faixa_txt"])
+        self.pintar_texto(self.texto)
+        self.lista.tag_configure("zero", foreground=c["zero"])
+        self.lista.tag_configure("semtam", foreground=c["aviso"])
+        self.ic_girar = ImageTk.PhotoImage(icones.girar(22, c["icone"]))
+        self.ic_tirar = ImageTk.PhotoImage(icones.tirar_giro(22))
+        self.ic_lixo = ImageTk.PhotoImage(icones.lixeira(22))
+        self.bt_girar.configure(image=self.ic_girar)
+        self.bt_tirar.configure(image=self.ic_tirar)
+        self.bt_lixo.configure(image=self.ic_lixo)
+        self.desenhar_reguas()
+
     # ------------------------------------------------------------ previa com reguas
     def px_por_cm(self):
         """Pixels da tela por cm do tecido, no zoom atual."""
@@ -531,7 +565,7 @@ class Aplicativo(object):
         h = max(1, int(h10 * z))
         if tem:
             esc = z / self.ESCALA          # px da tela por px do arquivo
-            cv.create_rectangle(M + 4, M + 4, M + w + 4, M + h + 4, fill="#4a4a4a", outline="", tags="sombra")
+            cv.create_rectangle(M + 4, M + 4, M + w + 4, M + h + 4, fill=self.cor["sombra"], outline="", tags="sombra")
             self.limites = []              # (y inicial, y final) de cada encaixe, em px da tela
             acum = 0
             for k, alt in enumerate(alturas):
@@ -550,14 +584,14 @@ class Aplicativo(object):
                 bx = cv.bbox(t)
                 fundo = cv.create_rectangle(bx[0] - 4, bx[1] - 2, bx[2] + 4, bx[3] + 2, fill="#e0301e", outline="")
                 cv.tag_lower(fundo, t)
-            cv.create_rectangle(M - 1, M - 1, M + w, M + h, outline="#222")
+            cv.create_rectangle(M - 1, M - 1, M + w, M + h, outline=self.cor["borda"])
         else:
             self.limites = []
             # tecido vazio: largura escolhida e comprimento maximo
-            cv.create_rectangle(M, M, M + w, M + h, fill="#ffffff", outline="#222")
+            cv.create_rectangle(M, M, M + w, M + h, fill="#ffffff", outline=self.cor["borda"])
             msg = ("Adicione as pe\u00e7as \u00e0 esquerda e clique em  \u25b6 Calcular encaixe"
                    if not (self.res is not None and not self.res.rolos) else "Nenhuma pe\u00e7a entrou no encaixe")
-            cv.create_text(M + w // 2, M + min(h, ch) // 2, text=msg, fill="#888", font=("Segoe UI", 11),
+            cv.create_text(M + w // 2, M + min(h, ch) // 2, text=msg, fill=self.cor["vazio_txt"], font=("Segoe UI", 11),
                            width=max(120, w - 40))
         cv.configure(scrollregion=(0, 0, max(cw, w + 2 * M), h + 2 * M))
         self.desenhar_imagens()
@@ -634,13 +668,13 @@ class Aplicativo(object):
                 grande = (cmv % num == 0)
                 L = esp * (0.55 if grande else 0.25)
                 if horiz:
-                    rg.create_line(p, esp, p, esp - L, fill="#555")
+                    rg.create_line(p, esp, p, esp - L, fill=self.cor["regua_traco"])
                     if grande:
-                        rg.create_text(p + 2, 2, text=str(cmv), anchor="nw", fill="#333", font=("Segoe UI", 7))
+                        rg.create_text(p + 2, 2, text=str(cmv), anchor="nw", fill=self.cor["regua_num"], font=("Segoe UI", 7))
                 else:
-                    rg.create_line(esp, p, esp - L, p, fill="#555")
+                    rg.create_line(esp, p, esp - L, p, fill=self.cor["regua_traco"])
                     if grande:
-                        rg.create_text(2, p + 1, text=str(cmv), anchor="nw", fill="#333", font=("Segoe UI", 7))
+                        rg.create_text(2, p + 1, text=str(cmv), anchor="nw", fill=self.cor["regua_num"], font=("Segoe UI", 7))
                 cmv += marca
             if not horiz:
                 for (y0, y1) in getattr(self, "limites", [])[1:]:
@@ -648,9 +682,9 @@ class Aplicativo(object):
                     if 0 <= p <= tam:
                         rg.create_line(0, p, esp, p, fill="#e0301e", width=2)
             if horiz:
-                rg.create_line(0, esp - 1, tam, esp - 1, fill="#999")
+                rg.create_line(0, esp - 1, tam, esp - 1, fill=self.cor["regua_borda"])
             else:
-                rg.create_line(esp - 1, 0, esp - 1, tam, fill="#999")
+                rg.create_line(esp - 1, 0, esp - 1, tam, fill=self.cor["regua_borda"])
 
     def rolar_y(self, *a):
         self.canvas.yview(*a)
@@ -998,6 +1032,7 @@ class Aplicativo(object):
             ttk.Label(f, text="Cole o caminho de uma pasta (as subpastas entram tamb\u00e9m) ou de um JPEG.\n"
                               "Pode colar v\u00e1rios, um por linha. Ex.: Z:\\PEDIDOS\\123  ou  \\\\servidor\\pasta").pack(anchor="w")
         txt = tk.Text(f, width=80, height=6)
+        self.pintar_texto(txt)
         txt.pack(fill="both", expand=True, pady=6)
         txt.focus_set()
 
@@ -1347,7 +1382,7 @@ class Aplicativo(object):
 def iniciar():
     raiz = tk.Tk()
     try:
-        ttk.Style(raiz).theme_use("vista")
+        ttk.Style(raiz).theme_use("vista")      # visual do Windows no modo claro
     except tk.TclError:
         pass
     Aplicativo(raiz)
