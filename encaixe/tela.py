@@ -193,7 +193,7 @@ class Aplicativo(object):
         self.deitam = set(self.cfg.get("deitam", []))
         self.res = None              # encaixe calculado mostrado na previa
         self.salvos = []             # nomes dos arquivos depois de salvar
-        self.salvos_rip = False      # True quando o "salvar" foi o Enviar para o RIP
+        self.salvos_rip = None       # nome da impressora quando o "salvar" foi o Enviar para o RIP
         self.indice = 0
         self.zoom = None             # None = ajustar a largura
         self.imagens = {}
@@ -418,7 +418,13 @@ class Aplicativo(object):
         self.v_nome = tk.StringVar(value=c.get("nome", "ENCAIXE"))
         self.v_comp = tk.StringVar(value=c.get("comprimento", "300"))
         self.v_saida = tk.StringVar(value=c.get("pastaSaida", ""))
-        self.v_rip = tk.StringVar(value=c.get("pastaRip", ""))
+        self.impressoras = [dict(nome=str(i.get("nome", "")), pasta=str(i.get("pasta", "")))
+                            for i in c.get("impressoras", []) if isinstance(i, dict)]
+        if not self.impressoras and c.get("pastaRip"):
+            # pasta quente da versao anterior vira a primeira impressora
+            self.impressoras = [dict(nome="Impressora 1", pasta=c["pastaRip"])]
+            c["impressoras"] = self.impressoras
+            gravar_cfg(c)
         self.v_esp = tk.StringVar(value=c.get("distancia", "4"))
         self.v_tol = tk.StringVar(value=c.get("tolerancia", "32"))
         self.v_pri = tk.StringVar()
@@ -454,13 +460,28 @@ class Aplicativo(object):
         ttk.Label(po, text="At\u00e9 %d cm. Passou disso, continua em outro arquivo." % processo.comp_max_cm(),
                   style="Dica.TLabel", wraplength=290).grid(row=8, column=0, columnspan=2, sticky="w")
         ttk.Separator(po).grid(row=9, column=0, columnspan=2, sticky="ew", pady=10)
-        ttk.Label(po, text="Pasta quente do RIP (Edge Print):").grid(row=10, column=0, columnspan=2, sticky="w")
-        ttk.Entry(po, textvariable=self.v_rip, width=40).grid(row=11, column=0, columnspan=2, sticky="ew", pady=2)
-        ttk.Button(po, text="Escolher...", command=self.escolher_rip).grid(row=12, column=1, sticky="e")
-        ttk.Label(po, text="\"Enviar para o RIP\" salva os TIFF direto nessa pasta, sem perguntar. "
-                           "Pode colar o caminho de rede (ex.: \\\\PC-RIP\\Hot Folder).",
+        ttk.Label(po, text="Impressoras do RIP (Edge Print):").grid(row=10, column=0, columnspan=2, sticky="w")
+        fi = ttk.Frame(po)
+        fi.grid(row=11, column=0, columnspan=2, sticky="ew", pady=2)
+        self.lista_imp = ttk.Treeview(fi, columns=("pasta",), show="tree headings", selectmode="browse", height=4)
+        self.lista_imp.heading("#0", text="Nome")
+        self.lista_imp.heading("pasta", text="Pasta quente")
+        self.lista_imp.column("#0", width=110, minwidth=60)
+        self.lista_imp.column("pasta", width=190, minwidth=80)
+        si = ttk.Scrollbar(fi, orient="vertical", command=self.lista_imp.yview)
+        self.lista_imp.configure(yscrollcommand=si.set)
+        self.lista_imp.pack(side="left", fill="both", expand=True)
+        si.pack(side="left", fill="y")
+        self.lista_imp.bind("<Double-1>", lambda e: self.editar_impressora())
+        bi = ttk.Frame(po)
+        bi.grid(row=12, column=0, columnspan=2, sticky="e")
+        ttk.Button(bi, text="+ Adicionar", command=lambda: self.dialogo_impressora(None)).pack(side="left")
+        ttk.Button(bi, text="Editar", command=self.editar_impressora).pack(side="left", padx=4)
+        ttk.Button(bi, text="Remover", command=self.remover_impressora).pack(side="left")
+        ttk.Label(po, text="Cada impressora tem a sua pasta quente. \"Enviar para o RIP\" pergunta para qual mandar. "
+                           "Pode colar caminho de rede (ex.: \\\\PC-RIP\\Impressora 1).",
                   style="Dica.TLabel", wraplength=290).grid(row=13, column=0, columnspan=2, sticky="w", pady=(2, 0))
-        self.v_rip.trace_add("write", lambda *a: self.guardar_rip())
+        self.mostrar_impressoras()
         po.columnconfigure(1, weight=1)
         self.estado_modo()
 
@@ -760,7 +781,7 @@ class Aplicativo(object):
             tot = sum(calculo.cm(r.ext) for r in self.res.rolos)
             partes.append("%d encaixe(s), total %s m" % (len(self.res.rolos), ("%.2f" % (tot / 100.0)).replace(".", ",")))
             if self.salvos:
-                partes.append(("enviado para o RIP" if self.salvos_rip else "salvo em " + self.res.opcoes.pasta_saida))
+                partes.append(("enviado para o RIP (%s)" % self.salvos_rip if self.salvos_rip else "salvo em " + self.res.opcoes.pasta_saida))
             else:
                 partes.append("ainda n\u00e3o salvo")
         else:
@@ -791,7 +812,7 @@ class Aplicativo(object):
             self.res.limpar()
         self.res = res
         self.salvos = []
-        self.salvos_rip = False
+        self.salvos_rip = None
         self.indice = 0
         self.imagens = {}
         self.desenhar_previa()
@@ -840,7 +861,7 @@ class Aplicativo(object):
         self.res.limpar()
         self.res = None
         self.salvos = []
-        self.salvos_rip = False
+        self.salvos_rip = None
         self.indice = 0
         self.imagens = {}
         self.zoom = None
@@ -1266,35 +1287,155 @@ class Aplicativo(object):
         self.gravar_tudo(pasta, rip=False)
 
     # ------------------------------------------------------------ pasta quente do RIP
-    def guardar_rip(self):
-        self.cfg["pastaRip"] = self.v_rip.get().strip().strip('"').strip()
-        gravar_cfg(self.cfg)
+    def centralizar(self, d):
+        d.update_idletasks()
+        r = self.raiz
+        x = r.winfo_rootx() + (r.winfo_width() - d.winfo_reqwidth()) // 2
+        y = r.winfo_rooty() + (r.winfo_height() - d.winfo_reqheight()) // 3
+        d.geometry("+%d+%d" % (max(0, x), max(0, y)))
 
-    def escolher_rip(self):
-        atual = self.v_rip.get().strip()
-        p = filedialog.askdirectory(title="Pasta quente do RIP (Edge Print)",
-                                    initialdir=atual if atual and os.path.isdir(atual) else None)
-        if p:
-            self.v_rip.set(os.path.normpath(p))
+    def guardar_impressoras(self):
+        self.cfg["impressoras"] = self.impressoras
+        self.cfg.pop("pastaRip", None)
+        gravar_cfg(self.cfg)
+        self.mostrar_impressoras()
+
+    def mostrar_impressoras(self):
+        lst = self.lista_imp
+        lst.delete(*lst.get_children())
+        for k, imp in enumerate(self.impressoras):
+            lst.insert("", "end", iid=str(k), text=imp["nome"], values=(imp["pasta"],))
+
+    def editar_impressora(self):
+        sel = self.lista_imp.selection()
+        if not sel:
+            messagebox.showinfo(TITULO, "Clique numa impressora da lista para editar.")
+            return
+        self.dialogo_impressora(int(sel[0]))
+
+    def remover_impressora(self):
+        sel = self.lista_imp.selection()
+        if not sel:
+            messagebox.showinfo(TITULO, "Clique numa impressora da lista para remover.")
+            return
+        k = int(sel[0])
+        if messagebox.askyesno(TITULO, "Remover a impressora \"%s\" da lista?\n(A pasta n\u00e3o \u00e9 apagada.)" % self.impressoras[k]["nome"]):
+            del self.impressoras[k]
+            self.guardar_impressoras()
+
+    def dialogo_impressora(self, k):
+        """Adicionar (k=None) ou editar uma impressora: nome e pasta quente."""
+        imp = self.impressoras[k] if k is not None else dict(nome="Impressora %d" % (len(self.impressoras) + 1), pasta="")
+        d = tk.Toplevel(self.raiz)
+        d.title("Impressora do RIP")
+        d.transient(self.raiz)
+        d.resizable(False, False)
+        f = ttk.Frame(d, padding=12)
+        f.pack(fill="both", expand=True)
+        v_nome = tk.StringVar(value=imp["nome"])
+        v_pasta = tk.StringVar(value=imp["pasta"])
+        ttk.Label(f, text="Nome:").grid(row=0, column=0, sticky="w", pady=2)
+        en = ttk.Entry(f, textvariable=v_nome, width=30)
+        en.grid(row=0, column=1, columnspan=2, sticky="w")
+        ttk.Label(f, text="Pasta quente:").grid(row=1, column=0, sticky="w", pady=2)
+        ttk.Entry(f, textvariable=v_pasta, width=50).grid(row=1, column=1, sticky="ew")
+
+        def escolher():
+            atual = v_pasta.get().strip()
+            p = filedialog.askdirectory(parent=d, title="Pasta quente da impressora no Edge Print",
+                                        initialdir=atual if atual and os.path.isdir(atual) else None)
+            if p:
+                v_pasta.set(os.path.normpath(p))
+
+        ttk.Button(f, text="Escolher...", command=escolher).grid(row=1, column=2, padx=(4, 0))
+
+        def ok():
+            nome = v_nome.get().strip()
+            pasta = v_pasta.get().strip().strip('"').strip()
+            if not nome or not pasta:
+                messagebox.showwarning(TITULO, "Preencha o nome e a pasta quente.", parent=d)
+                return
+            outros = [i["nome"].lower() for n, i in enumerate(self.impressoras) if n != k]
+            if nome.lower() in outros:
+                messagebox.showwarning(TITULO, "J\u00e1 existe uma impressora com esse nome.", parent=d)
+                return
+            novo = dict(nome=nome, pasta=pasta)
+            if k is None:
+                self.impressoras.append(novo)
+            else:
+                self.impressoras[k] = novo
+            d.destroy()
+            self.guardar_impressoras()
+
+        b = ttk.Frame(f)
+        b.grid(row=2, column=0, columnspan=3, pady=(10, 0))
+        ttk.Button(b, text="Salvar", command=ok).pack(side="left", padx=4)
+        ttk.Button(b, text="Cancelar", command=d.destroy).pack(side="left")
+        d.bind("<Return>", lambda e: ok())
+        d.bind("<Escape>", lambda e: d.destroy())
+        en.focus_set()
+        self.centralizar(d)
+        d.grab_set()
+
+    def escolher_impressora(self):
+        """Janela para escolher a impressora; devolve o indice ou None."""
+        d = tk.Toplevel(self.raiz)
+        d.title("Enviar para o RIP")
+        d.transient(self.raiz)
+        d.resizable(False, False)
+        f = ttk.Frame(d, padding=14)
+        f.pack(fill="both", expand=True)
+        res = self.res
+        ttk.Label(f, text="Enviar %d encaixe(s) (%s) para qual impressora?" % (
+            len(res.rolos), ("%.1f cm" % sum(calculo.cm(r.ext) for r in res.rolos)).replace(".", ",")),
+                  style="Info.TLabel").pack(anchor="w", pady=(0, 8))
+        v = tk.IntVar(value=int(self.cfg.get("ultimaImpressora", 0)) if int(self.cfg.get("ultimaImpressora", 0)) < len(self.impressoras) else 0)
+        for k, imp in enumerate(self.impressoras):
+            ttk.Radiobutton(f, text="%s     (%s)" % (imp["nome"], imp["pasta"]), value=k, variable=v).pack(anchor="w", pady=1)
+        escolha = [None]
+
+        def ok():
+            escolha[0] = v.get()
+            d.destroy()
+
+        b = ttk.Frame(f)
+        b.pack(pady=(12, 0))
+        ttk.Button(b, text="\U0001F5A8 Enviar", command=ok, style="Principal.TButton").pack(side="left", padx=4)
+        ttk.Button(b, text="Cancelar", command=d.destroy).pack(side="left")
+        d.bind("<Return>", lambda e: ok())
+        d.bind("<Escape>", lambda e: d.destroy())
+        self.centralizar(d)
+        d.focus_set()
+        d.grab_set()
+        self.raiz.wait_window(d)
+        return escolha[0]
 
     def enviar_rip(self):
         res = self.res
         if res is None or not res.rolos:
             return
-        pasta = self.v_rip.get().strip().strip('"').strip()
+        if not self.impressoras:
+            messagebox.showwarning(TITULO, "Cadastre a impressora e a pasta quente dela na aba Arquivo, \u00e0 direita "
+                                           "(Impressoras do RIP, + Adicionar).")
+            self.abas.select(0)
+            return
+        k = self.escolher_impressora()
+        if k is None:
+            return
+        self.cfg["ultimaImpressora"] = k
+        gravar_cfg(self.cfg)
+        imp = self.impressoras[k]
+        pasta = imp["pasta"]
         try:
-            ok = bool(pasta) and os.path.isdir(pasta)
+            ok = os.path.isdir(pasta)
         except OSError:
             ok = False
         if not ok:
-            messagebox.showwarning(TITULO, ("A pasta quente do RIP n\u00e3o est\u00e1 dispon\u00edvel:\n%s\n\n" % pasta if pasta else "") +
-                                   "Escolha a pasta quente do RIP na aba Arquivo, \u00e0 direita.")
+            messagebox.showwarning(TITULO, "A pasta quente da impressora \"%s\" n\u00e3o est\u00e1 dispon\u00edvel:\n%s\n\n"
+                                           "Confira se ela abre no Explorador de Arquivos ou edite a impressora na aba Arquivo." % (imp["nome"], pasta))
             self.abas.select(0)
             return
-        if not messagebox.askyesno(TITULO, "Enviar %d encaixe(s) (%s) para o RIP?\n\nPasta quente: %s" % (
-                len(res.rolos), ("%.1f cm" % sum(calculo.cm(r.ext) for r in res.rolos)).replace(".", ","), pasta)):
-            return
-        self.gravar_tudo(os.path.normpath(pasta), rip=True)
+        self.gravar_tudo(os.path.normpath(pasta), rip=imp["nome"])
 
     def vigiar_rip(self):
         """Confere de tempos em tempos se o RIP ja pegou (tirou da pasta) os arquivos enviados."""
@@ -1358,7 +1499,7 @@ class Aplicativo(object):
                 self.salvos_rip = rip
                 if rip:
                     self.enviados = [[f, False] for f in feitos]
-                    self.mostrar_relatorio(["Enviado para o RIP: " + pasta] + ["  " + os.path.basename(f) for f in feitos] + [""])
+                    self.mostrar_relatorio(["Enviado para o RIP - %s: %s" % (rip, pasta)] + ["  " + os.path.basename(f) for f in feitos] + [""])
                     self.vigiar_rip()
                 else:
                     self.mostrar_relatorio(["Salvo em: " + pasta] + ["  " + os.path.basename(f) for f in feitos] +
@@ -1366,7 +1507,7 @@ class Aplicativo(object):
                 self.abas.select(2)
                 self.atualizar_barra()
                 if rip:
-                    messagebox.showinfo(TITULO, "Enviado! %d arquivo(s) TIFF na pasta quente do RIP:\n%s\n\n"
+                    messagebox.showinfo(TITULO, "Enviado para " + rip + "! %d arquivo(s) TIFF na pasta quente:\n%s\n\n"
                                                 "A barra de baixo mostra quando o RIP pegar." % (len(feitos), pasta))
                 else:
                     messagebox.showinfo(TITULO, "Pronto! %d arquivo(s) TIFF e o relat\u00f3rio foram salvos em:\n%s" % (

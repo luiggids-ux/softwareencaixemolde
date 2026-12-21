@@ -42,8 +42,9 @@ Se estiver bom, **Salvar TIFF** pergunta a pasta (abre na última usada) e grava
 - `ENCAIXE 01.tif`, `ENCAIXE 02.tif`... em 200 DPI, Adobe RGB (1998), compressão ZIP;
 - o relatório `.txt` com as peças de cada encaixe e o comprimento total.
 
-**Enviar para o RIP** grava os TIFF direto na pasta quente do RIP (Edge Print), escolhida uma vez na
-aba Arquivo, sem perguntar onde. Cada arquivo é gravado com outro nome e só vira `.tif` no final, então o
+**Enviar para o RIP** pergunta para qual impressora mandar e grava os TIFF direto na pasta quente dela.
+As impressoras (nome + pasta quente do Edge Print, quantas precisar) ficam na aba Arquivo, em
+"Impressoras do RIP" (+ Adicionar, Editar, Remover). Cada arquivo é gravado com outro nome e só vira `.tif` no final, então o
 RIP nunca pega um arquivo pela metade. O relatório não vai para a pasta quente (fica na aba Relatório).
 A barra de baixo mostra quantos o RIP já pegou (quando o arquivo sai da pasta).
 
