@@ -28,7 +28,7 @@ de baixo mostra a posição do cursor em cm.
    selecionadas. Clicar no "Sim"/"-" da lista troca só aquela peça.
 3. **Arquivo do encaixe:** criar encaixe novo (largura e nome) ou **continuar um encaixe já salvo**
    (TIFF ou JPEG, um ou vários da mesma largura): as peças novas entram nos espaços em branco e o
-   resultado é salvo como "<nome> continuado.tif". Comprimento máximo (até 825 cm) e pasta de saída.
+   resultado é salvo como "<nome> continuado.tif". Comprimento máximo (até 825 cm).
 4. **Como encaixar:** espaço entre as peças (4 mm), tolerância do branco, prioridade
    (menor comprimento ou organizado), par de mangas e vãos.
 
@@ -37,7 +37,7 @@ Faltou peça? **+ Adicionar peças**: coloque só as peças novas na lista e cal
 Elas entram nos espaços em branco do encaixe 1, depois do 2, e assim por diante, sem mexer nas peças
 que já estavam; o que sobrar vai para um arquivo novo.
 
-Se estiver bom, **Salvar TIFF** grava na pasta de saída:
+Se estiver bom, **Salvar TIFF** pergunta a pasta (abre na última usada) e grava nela:
 
 - `ENCAIXE 01.tif`, `ENCAIXE 02.tif`... em 200 DPI, Adobe RGB (1998), compressão ZIP;
 - o relatório `.txt` com as peças de cada encaixe e o comprimento total.

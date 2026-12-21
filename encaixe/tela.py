@@ -416,9 +416,6 @@ class Aplicativo(object):
         ttk.Entry(po, textvariable=self.v_comp, width=8).grid(row=7, column=1, sticky="w")
         ttk.Label(po, text="At\u00e9 %d cm. Passou disso, continua em outro arquivo." % processo.comp_max_cm(),
                   style="Dica.TLabel", wraplength=290).grid(row=8, column=0, columnspan=2, sticky="w")
-        ttk.Label(po, text="Pasta de sa\u00edda:").grid(row=9, column=0, columnspan=2, sticky="w", pady=(10, 2))
-        ttk.Entry(po, textvariable=self.v_saida, width=40).grid(row=10, column=0, columnspan=2, sticky="ew")
-        ttk.Button(po, text="Escolher...", command=self.escolher_saida).grid(row=11, column=1, sticky="e", pady=4)
         po.columnconfigure(1, weight=1)
         self.estado_modo()
 
@@ -1050,12 +1047,6 @@ class Aplicativo(object):
         for v in self.campos.values():
             v.set("")
 
-    def escolher_saida(self):
-        p = filedialog.askdirectory(title="Pasta de sa\u00edda (onde ficam os TIFF e o relat\u00f3rio)",
-                                    initialdir=self.v_saida.get() if os.path.isdir(self.v_saida.get()) else None)
-        if p:
-            self.v_saida.set(os.path.normpath(p))
-
     def opcoes(self):
         op = processo.Opcoes()
         op.largura_cm = numero(self.v_larg.get(), 150)
@@ -1109,10 +1100,6 @@ class Aplicativo(object):
             messagebox.showwarning(TITULO, "Escolha o encaixe j\u00e1 salvo (TIFF ou JPEG) que vai ser continuado (aba Arquivo).")
             self.abas.select(0)
             return
-        if not self.v_saida.get() or not os.path.isdir(self.v_saida.get()):
-            messagebox.showwarning(TITULO, "Escolha a pasta de sa\u00edda (aba Arquivo, \u00e0 direita). Os TIFF e o relat\u00f3rio s\u00e3o salvos nela.")
-            self.abas.select(0)
-            return
         if total > TOTAL_CONFIRMAR and not messagebox.askyesno(
                 TITULO, "O encaixe vai ter %d pe\u00e7as. Confere com a grade?\n\nSim = calcular  |  N\u00e3o = voltar e conferir" % total):
             return
@@ -1142,11 +1129,16 @@ class Aplicativo(object):
         res = self.res
         if res is None or not res.rolos:
             return
-        pasta = self.v_saida.get() if os.path.isdir(self.v_saida.get()) else res.opcoes.pasta_saida
-        if not os.path.isdir(pasta):
-            messagebox.showwarning(TITULO, "Escolha a pasta de sa\u00edda (aba Arquivo, \u00e0 direita).")
-            self.abas.select(0)
+        # sempre pergunta onde salvar (abre na ultima pasta usada)
+        ult = self.v_saida.get()
+        pasta = filedialog.askdirectory(title="Onde salvar os TIFF e o relat\u00f3rio?",
+                                        initialdir=ult if ult and os.path.isdir(ult) else None)
+        if not pasta:
             return
+        pasta = os.path.normpath(pasta)
+        self.v_saida.set(pasta)
+        self.cfg["pastaSaida"] = pasta
+        gravar_cfg(self.cfg)
         res.opcoes.pasta_saida = pasta
         nomes_arq = processo.nomes_para_salvar(res, pasta)
 
