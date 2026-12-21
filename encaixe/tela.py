@@ -339,12 +339,8 @@ class Aplicativo(object):
         R = 26   # espessura das reguas
         cab = ttk.Frame(meio)
         cab.pack(fill="x", pady=(0, 4))
-        self.bt_ant = ttk.Button(cab, text="\u25c0", width=3, command=lambda: self.ir(-1))
-        self.bt_ant.pack(side="left")
         self.lbl_enc = ttk.Label(cab, text="", style="Info.TLabel")
-        self.lbl_enc.pack(side="left", padx=8)
-        self.bt_prox = ttk.Button(cab, text="\u25b6", width=3, command=lambda: self.ir(1))
-        self.bt_prox.pack(side="left")
+        self.lbl_enc.pack(side="left", padx=4)
         ttk.Button(cab, text="Ajustar", command=self.zoom_ajustar).pack(side="right")
         ttk.Button(cab, text="+", width=3, command=lambda: self.mudar_zoom(1.4)).pack(side="right", padx=2)
         ttk.Button(cab, text="\u2212", width=3, command=lambda: self.mudar_zoom(1 / 1.4)).pack(side="right")
@@ -472,13 +468,11 @@ class Aplicativo(object):
         ch = max(100, cv.winfo_height())
         M = self.MARGEM
         larg_arq = self.largura_px_arquivo()
-        img = None
-        if self.res is not None and self.res.rolos:
-            self.indice = min(self.indice, len(self.res.rolos) - 1)
-            if self.indice not in self.imagens:
-                self.imagens[self.indice] = processo.previa(self.res, self.indice, escala=self.ESCALA)
-            img = self.imagens[self.indice]
-            alt_arq = self.res.rolos[self.indice].ext * calculo.CELULA
+        tem = self.res is not None and bool(self.res.rolos)
+        if tem:
+            # todos os encaixes um embaixo do outro, separados so por uma linha
+            alturas = [r.ext * calculo.CELULA for r in self.res.rolos]
+            alt_arq = sum(alturas)
         else:
             alt_arq = int(round(numero(self.v_comp.get(), 300) / 2.54 * DPI_ARQ))
         w10 = max(1, larg_arq // self.ESCALA)
@@ -488,13 +482,35 @@ class Aplicativo(object):
         self.z_atual = z
         w = max(1, int(w10 * z))
         h = max(1, int(h10 * z))
-        if img is not None:
-            met = Image.Resampling.BILINEAR if z < 1 else Image.Resampling.NEAREST
-            self.foto = ImageTk.PhotoImage(img.resize((w, h), met))
+        if tem:
+            esc = z / self.ESCALA          # px da tela por px do arquivo
             cv.create_rectangle(M + 4, M + 4, M + w + 4, M + h + 4, fill="#4a4a4a", outline="")
-            cv.create_image(M, M, image=self.foto, anchor="nw")
+            self.fotos = []
+            self.limites = []              # (y inicial, y final) de cada encaixe, em px da tela
+            met = Image.Resampling.BILINEAR if z < 1 else Image.Resampling.NEAREST
+            acum = 0
+            for k, alt in enumerate(alturas):
+                if k not in self.imagens:
+                    self.imagens[k] = processo.previa(self.res, k, escala=self.ESCALA)
+                img = self.imagens[k]
+                y0 = int(round(acum * esc))
+                y1 = int(round((acum + alt) * esc))
+                acum += alt
+                foto = ImageTk.PhotoImage(img.resize((w, max(1, y1 - y0)), met))
+                self.fotos.append(foto)
+                self.limites.append((y0, y1))
+                cv.create_image(M, M + y0, image=foto, anchor="nw")
+            for k, (y0, y1) in enumerate(self.limites):
+                if k > 0:
+                    cv.create_line(M - 12, M + y0, M + w + 12, M + y0, fill="#e0301e", width=2, dash=(8, 4))
+                t = cv.create_text(M + w - 6, M + y0 + 5, text="Encaixe %d" % (k + 1), anchor="ne",
+                                   fill="#ffffff", font=("Segoe UI", 8, "bold"))
+                bx = cv.bbox(t)
+                fundo = cv.create_rectangle(bx[0] - 4, bx[1] - 2, bx[2] + 4, bx[3] + 2, fill="#e0301e", outline="")
+                cv.tag_lower(fundo, t)
             cv.create_rectangle(M - 1, M - 1, M + w, M + h, outline="#222")
         else:
+            self.limites = []
             # tecido vazio: largura escolhida e comprimento maximo
             cv.create_rectangle(M, M, M + w, M + h, fill="#ffffff", outline="#222")
             msg = ("Adicione as pe\u00e7as \u00e0 esquerda e clique em  \u25b6 Calcular encaixe"
@@ -541,6 +557,11 @@ class Aplicativo(object):
                     if grande:
                         rg.create_text(2, p + 1, text=str(cmv), anchor="nw", fill="#333", font=("Segoe UI", 7))
                 cmv += marca
+            if not horiz:
+                for (y0, y1) in getattr(self, "limites", [])[1:]:
+                    p = y0 + M - (ini_frac * total)
+                    if 0 <= p <= tam:
+                        rg.create_line(0, p, esp, p, fill="#e0301e", width=2)
             if horiz:
                 rg.create_line(0, esp - 1, tam, esp - 1, fill="#999")
             else:
@@ -583,30 +604,29 @@ class Aplicativo(object):
         y = (self.canvas.canvasy(e.y) - self.MARGEM) / ppc
         larg_cm = self.largura_px_arquivo() / DPI_ARQ * 2.54
         if 0 <= x <= larg_cm and y >= 0:
-            self.status_pos = "   |   cursor: %s \u00d7 %s cm" % (("%.1f" % x).replace(".", ","), ("%.1f" % y).replace(".", ","))
+            yt = self.canvas.canvasy(e.y) - self.MARGEM
+            qual = ""
+            for k, (y0, y1) in enumerate(getattr(self, "limites", [])):
+                if y0 <= yt < y1:
+                    yl = (yt - y0) / ppc
+                    qual = "encaixe %d: %s cm do in\u00edcio  \u00b7  " % (k + 1, ("%.1f" % yl).replace(".", ","))
+                    break
+            self.status_pos = "   |   %scursor: %s \u00d7 %s cm" % (qual, ("%.1f" % x).replace(".", ","), ("%.1f" % y).replace(".", ","))
         else:
             self.status_pos = ""
         self.atualizar_status()
-
-    def ir(self, d):
-        if self.res is not None and self.res.rolos:
-            self.indice = (self.indice + d) % len(self.res.rolos)
-            self.desenhar_previa()
-            self.canvas.yview_moveto(0)
-            self.atualizar_barra()
 
     # ------------------------------------------------------------ estado da barra e do status
     def atualizar_barra(self):
         tem = self.res is not None and bool(self.res.rolos)
         n = len(self.res.rolos) if tem else 0
-        for b in (self.bt_ant, self.bt_prox):
-            b.state(["!disabled"] if n > 1 else ["disabled"])
         self.bt_salvar.state(["!disabled"] if tem else ["disabled"])
         self.bt_add.state(["!disabled"] if tem and self.continuando is None else ["disabled"])
         if tem:
-            rolo = self.res.rolos[self.indice]
-            self.lbl_enc.config(text="Encaixe %d de %d  \u00b7  %d pe\u00e7as  \u00b7  %s cm" % (
-                self.indice + 1, n, len(rolo.itens), ("%.1f" % calculo.cm(rolo.ext)).replace(".", ",")))
+            tot = sum(calculo.cm(r.ext) for r in self.res.rolos)
+            pecas = sum(len(r.itens) for r in self.res.rolos)
+            self.lbl_enc.config(text="%d encaixe(s)  \u00b7  %d pe\u00e7as  \u00b7  total %s cm" % (
+                n, pecas, ("%.1f" % tot).replace(".", ",")))
         else:
             self.lbl_enc.config(text="Sem encaixe calculado")
         self.atualizar_status()
