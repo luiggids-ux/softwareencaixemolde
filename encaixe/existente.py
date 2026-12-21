@@ -5,7 +5,7 @@ import os
 import numpy as np
 from PIL import Image
 
-from .calculo import CELULA, DPI, Rolo, ocupar
+from .calculo import CELULA, Rolo, ocupar
 from .imagem import LIMIAR
 
 Image.MAX_IMAGE_PIXELS = None

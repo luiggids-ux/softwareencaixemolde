@@ -14,7 +14,7 @@ from . import calculo, existente, imagem, nomes, perfil_cor
 from .calculo import CELULA, DPI, LIMITE_PX
 
 DA_DIREITA = True          # o encaixe comeca encostado na DIREITA e vai para a esquerda
-VERSAO = "1.3.4"
+VERSAO = "1.4.0"
 
 
 class Opcoes(object):
@@ -200,6 +200,7 @@ def calcular(itens, op, progresso=None, cancelado=None, anterior=None):
         r = calculo.empacotar_encaixe(pecas, W, fol, maxRows, aviso, inicial, op.vaos, op.minimo)
         res.rolos = r["rolos"]
         res.falhas = r["falhas"]
+        res.t_calcular = time.time() - t0
         if anterior is not None:
             res.novos = set(p.uid for p in pecas)
             res.t_importar += anterior.t_importar
@@ -209,7 +210,6 @@ def calcular(itens, op, progresso=None, cancelado=None, anterior=None):
             cont[p.nome] = cont.get(p.nome, 0) + 1
         for k, v in cont.items():
             res.problemas.append(k + ": %d c\u00f3pia(s) n\u00e3o entraram (maior que a largura ou que o comprimento m\u00e1ximo)" % v)
-        res.t_calcular = time.time() - t0
         mostrar("Pronto", 100)
         return res
     except BaseException:

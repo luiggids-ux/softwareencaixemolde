@@ -167,10 +167,13 @@ class Aplicativo(object):
         self.deitam = set(self.cfg.get("deitam", []))
         self.res = None              # encaixe calculado mostrado na previa
         self.salvos = []             # nomes dos arquivos depois de salvar
+        self.salvos_rip = False      # True quando o "salvar" foi o Enviar para o RIP
         self.indice = 0
         self.zoom = None             # None = ajustar a largura
         self.imagens = {}
-        self.foto = None
+        self.fotos = []
+        self.limites = []
+        self.enviados = []           # arquivos mandados para a pasta quente do RIP: [caminho, pego?]
         self.continuando = None      # Resultado ja calculado que vai receber pecas novas
         self.guardado = None         # lista e grade de antes de adicionar pecas
         raiz.title(TITULO + " " + processo.VERSAO + " - encaixe de moldes")
@@ -227,6 +230,7 @@ class Aplicativo(object):
         self.bt_calc = bt("\u25b6 Calcular encaixe", self.calcular, "Principal.TButton")
         self.bt_add = bt("+ Adicionar pe\u00e7as", self.comecar_adicionar)
         self.bt_salvar = bt("\U0001F4BE Salvar TIFF", self.salvar)
+        self.bt_rip = bt("\U0001F5A8 Enviar para o RIP", self.enviar_rip)
         self.bt_limpar = bt("\u2715 Limpar encaixe", self.limpar_encaixe)
         ttk.Label(barra, text="v" + processo.VERSAO, style="Dica.TLabel").pack(side="right")
         ttk.Separator(r).pack(fill="x")
@@ -382,6 +386,7 @@ class Aplicativo(object):
         self.v_nome = tk.StringVar(value=c.get("nome", "ENCAIXE"))
         self.v_comp = tk.StringVar(value=c.get("comprimento", "300"))
         self.v_saida = tk.StringVar(value=c.get("pastaSaida", ""))
+        self.v_rip = tk.StringVar(value=c.get("pastaRip", ""))
         self.v_esp = tk.StringVar(value=c.get("distancia", "4"))
         self.v_tol = tk.StringVar(value=c.get("tolerancia", "32"))
         self.v_pri = tk.StringVar()
@@ -416,6 +421,14 @@ class Aplicativo(object):
         ttk.Entry(po, textvariable=self.v_comp, width=8).grid(row=7, column=1, sticky="w")
         ttk.Label(po, text="At\u00e9 %d cm. Passou disso, continua em outro arquivo." % processo.comp_max_cm(),
                   style="Dica.TLabel", wraplength=290).grid(row=8, column=0, columnspan=2, sticky="w")
+        ttk.Separator(po).grid(row=9, column=0, columnspan=2, sticky="ew", pady=10)
+        ttk.Label(po, text="Pasta quente do RIP (Edge Print):").grid(row=10, column=0, columnspan=2, sticky="w")
+        ttk.Entry(po, textvariable=self.v_rip, width=40).grid(row=11, column=0, columnspan=2, sticky="ew", pady=2)
+        ttk.Button(po, text="Escolher...", command=self.escolher_rip).grid(row=12, column=1, sticky="e")
+        ttk.Label(po, text="\"Enviar para o RIP\" salva os TIFF direto nessa pasta, sem perguntar. "
+                           "Pode colar o caminho de rede (ex.: \\\\PC-RIP\\Hot Folder).",
+                  style="Dica.TLabel", wraplength=290).grid(row=13, column=0, columnspan=2, sticky="w", pady=(2, 0))
+        self.v_rip.trace_add("write", lambda *a: self.guardar_rip())
         po.columnconfigure(1, weight=1)
         self.estado_modo()
 
@@ -482,22 +495,17 @@ class Aplicativo(object):
         h = max(1, int(h10 * z))
         if tem:
             esc = z / self.ESCALA          # px da tela por px do arquivo
-            cv.create_rectangle(M + 4, M + 4, M + w + 4, M + h + 4, fill="#4a4a4a", outline="")
-            self.fotos = []
+            cv.create_rectangle(M + 4, M + 4, M + w + 4, M + h + 4, fill="#4a4a4a", outline="", tags="sombra")
             self.limites = []              # (y inicial, y final) de cada encaixe, em px da tela
-            met = Image.Resampling.BILINEAR if z < 1 else Image.Resampling.NEAREST
             acum = 0
             for k, alt in enumerate(alturas):
                 if k not in self.imagens:
                     self.imagens[k] = processo.previa(self.res, k, escala=self.ESCALA)
-                img = self.imagens[k]
                 y0 = int(round(acum * esc))
                 y1 = int(round((acum + alt) * esc))
                 acum += alt
-                foto = ImageTk.PhotoImage(img.resize((w, max(1, y1 - y0)), met))
-                self.fotos.append(foto)
                 self.limites.append((y0, y1))
-                cv.create_image(M, M + y0, image=foto, anchor="nw")
+            self.larg_tela = w
             for k, (y0, y1) in enumerate(self.limites):
                 if k > 0:
                     cv.create_line(M - 12, M + y0, M + w + 12, M + y0, fill="#e0301e", width=2, dash=(8, 4))
@@ -516,7 +524,50 @@ class Aplicativo(object):
             cv.create_text(M + w // 2, M + min(h, ch) // 2, text=msg, fill="#888", font=("Segoe UI", 11),
                            width=max(120, w - 40))
         cv.configure(scrollregion=(0, 0, max(cw, w + 2 * M), h + 2 * M))
+        self.desenhar_imagens()
         self.desenhar_reguas()
+
+    def desenhar_imagens(self):
+        """Poe na previa so o pedaco dos encaixes que esta na tela (mais uma margem), para o zoom
+        alto nao precisar de uma imagem gigante na memoria."""
+        self._pendente_img = None
+        cv = self.canvas
+        cv.delete("img")
+        self.fotos = []
+        if not (self.res is not None and self.res.rolos and self.limites):
+            return
+        M = self.MARGEM
+        w = self.larg_tela
+        vw = max(100, cv.winfo_width())
+        vh = max(100, cv.winfo_height())
+        vx0 = cv.canvasx(0) - M - vw // 2
+        vx1 = cv.canvasx(vw) - M + vw // 2
+        vy0 = cv.canvasy(0) - M - vh // 2
+        vy1 = cv.canvasy(vh) - M + vh // 2
+        x0, x1 = max(0, int(vx0)), min(w, int(vx1) + 1)
+        if x1 <= x0:
+            return
+        met = Image.Resampling.BILINEAR if self.z_atual < 1 else Image.Resampling.NEAREST
+        for k, (y0, y1) in enumerate(self.limites):
+            a, b = max(y0, int(vy0)), min(y1, int(vy1) + 1)
+            if b <= a or y1 <= y0:
+                continue
+            img = self.imagens.get(k)
+            if img is None:
+                continue
+            fx = img.width / float(w)
+            fy = img.height / float(y1 - y0)
+            caixa = (x0 * fx, (a - y0) * fy, x1 * fx, (b - y0) * fy)
+            foto = ImageTk.PhotoImage(img.resize((x1 - x0, b - a), met, box=caixa))
+            self.fotos.append(foto)
+            cv.create_image(M + x0, M + a, image=foto, anchor="nw", tags="img")
+        # as imagens ficam embaixo das linhas e dos nomes dos encaixes, mas em cima da sombra
+        cv.tag_lower("img")
+        cv.tag_lower("sombra")
+
+    def agendar_imagens(self):
+        if getattr(self, "_pendente_img", None) is None:
+            self._pendente_img = self.raiz.after(40, self.desenhar_imagens)
 
     def desenhar_reguas(self):
         if not hasattr(self, "z_atual"):
@@ -574,10 +625,12 @@ class Aplicativo(object):
     def ao_rolar_y(self, a, b):
         self.sy.set(a, b)
         self.desenhar_reguas()
+        self.agendar_imagens()
 
     def ao_rolar_x(self, a, b):
         self.sx.set(a, b)
         self.desenhar_reguas()
+        self.agendar_imagens()
 
     def roda(self, e):
         if e.state & 0x0004:      # Ctrl + roda = zoom
@@ -619,6 +672,7 @@ class Aplicativo(object):
         tem = self.res is not None and bool(self.res.rolos)
         n = len(self.res.rolos) if tem else 0
         self.bt_salvar.state(["!disabled"] if tem else ["disabled"])
+        self.bt_rip.state(["!disabled"] if tem else ["disabled"])
         self.bt_limpar.state(["!disabled"] if self.res is not None and self.continuando is None else ["disabled"])
         self.bt_add.state(["!disabled"] if tem and self.continuando is None else ["disabled"])
         if tem:
@@ -636,11 +690,18 @@ class Aplicativo(object):
             tot = sum(calculo.cm(r.ext) for r in self.res.rolos)
             partes.append("%d encaixe(s), total %s m" % (len(self.res.rolos), ("%.2f" % (tot / 100.0)).replace(".", ",")))
             if self.salvos:
-                partes.append("salvo em " + self.res.opcoes.pasta_saida)
+                partes.append(("enviado para o RIP" if self.salvos_rip else "salvo em " + self.res.opcoes.pasta_saida))
             else:
                 partes.append("ainda n\u00e3o salvo")
         else:
             partes.append("Largura %s cm" % self.v_larg.get())
+        if self.enviados:
+            pegos = sum(1 for e in self.enviados if e[1])
+            if pegos == len(self.enviados):
+                partes.append("RIP: %d arquivo(s) pego(s) pelo RIP" % pegos)
+            else:
+                partes.append("RIP: %d enviado(s), %d pego(s) pelo RIP, %d esperando na pasta" % (
+                    len(self.enviados), pegos, len(self.enviados) - pegos))
         self.status.config(text="   |   ".join(partes) + getattr(self, "status_pos", ""))
 
     def mostrar_relatorio(self, extra=None):
@@ -660,6 +721,7 @@ class Aplicativo(object):
             self.res.limpar()
         self.res = res
         self.salvos = []
+        self.salvos_rip = False
         self.indice = 0
         self.imagens = {}
         self.desenhar_previa()
@@ -708,6 +770,7 @@ class Aplicativo(object):
         self.res.limpar()
         self.res = None
         self.salvos = []
+        self.salvos_rip = False
         self.indice = 0
         self.imagens = {}
         self.zoom = None
@@ -1139,6 +1202,76 @@ class Aplicativo(object):
         self.v_saida.set(pasta)
         self.cfg["pastaSaida"] = pasta
         gravar_cfg(self.cfg)
+        self.gravar_tudo(pasta, rip=False)
+
+    # ------------------------------------------------------------ pasta quente do RIP
+    def guardar_rip(self):
+        self.cfg["pastaRip"] = self.v_rip.get().strip().strip('"').strip()
+        gravar_cfg(self.cfg)
+
+    def escolher_rip(self):
+        atual = self.v_rip.get().strip()
+        p = filedialog.askdirectory(title="Pasta quente do RIP (Edge Print)",
+                                    initialdir=atual if atual and os.path.isdir(atual) else None)
+        if p:
+            self.v_rip.set(os.path.normpath(p))
+
+    def enviar_rip(self):
+        res = self.res
+        if res is None or not res.rolos:
+            return
+        pasta = self.v_rip.get().strip().strip('"').strip()
+        try:
+            ok = bool(pasta) and os.path.isdir(pasta)
+        except OSError:
+            ok = False
+        if not ok:
+            messagebox.showwarning(TITULO, ("A pasta quente do RIP n\u00e3o est\u00e1 dispon\u00edvel:\n%s\n\n" % pasta if pasta else "") +
+                                   "Escolha a pasta quente do RIP na aba Arquivo, \u00e0 direita.")
+            self.abas.select(0)
+            return
+        if not messagebox.askyesno(TITULO, "Enviar %d encaixe(s) (%s) para o RIP?\n\nPasta quente: %s" % (
+                len(res.rolos), ("%.1f cm" % sum(calculo.cm(r.ext) for r in res.rolos)).replace(".", ","), pasta)):
+            return
+        self.gravar_tudo(os.path.normpath(pasta), rip=True)
+
+    def vigiar_rip(self):
+        """Confere de tempos em tempos se o RIP ja pegou (tirou da pasta) os arquivos enviados."""
+        if getattr(self, "_vigiando", False):
+            return
+        self._vigiando = True
+        inicio = time.time()
+
+        def olhar():
+            while time.time() - inicio < 6 * 3600:
+                pend = [e for e in list(self.enviados) if not e[1]]
+                if not pend:
+                    break
+                for e in pend:
+                    try:
+                        if not os.path.exists(e[0]):
+                            e[1] = True
+                    except OSError:
+                        pass
+                time.sleep(3)
+            self._vigiando = False
+
+        threading.Thread(target=olhar, daemon=True).start()
+
+        def tela():
+            try:
+                self.atualizar_status()
+            except tk.TclError:
+                return
+            if self._vigiando:
+                self.raiz.after(2000, tela)
+
+        self.raiz.after(2000, tela)
+
+    def gravar_tudo(self, pasta, rip):
+        """Grava os TIFF (e o relatorio, menos na pasta quente do RIP). Cada TIFF e gravado com outro
+        nome e so vira .tif no final, entao o RIP nunca pega um arquivo pela metade."""
+        res = self.res
         res.opcoes.pasta_saida = pasta
         nomes_arq = processo.nomes_para_salvar(res, pasta)
 
@@ -1154,25 +1287,35 @@ class Aplicativo(object):
 
                 processo.salvar_tiff(res, i, caminho, p, canc)
                 feitos.append(caminho)
-            rel = processo.salvar_relatorio(res, pasta, nomes_arq, time.time() - t0)
+            rel = None if rip else processo.salvar_relatorio(res, pasta, nomes_arq, time.time() - t0)
             return feitos, rel
 
         def fim(tipo, r, det):
             if tipo == "fim":
                 feitos, rel = r
                 self.salvos = nomes_arq
-                self.mostrar_relatorio(["Salvo em: " + pasta] + ["  " + os.path.basename(f) for f in feitos] +
-                                       ["Relat\u00f3rio: " + os.path.basename(rel), ""])
+                self.salvos_rip = rip
+                if rip:
+                    self.enviados = [[f, False] for f in feitos]
+                    self.mostrar_relatorio(["Enviado para o RIP: " + pasta] + ["  " + os.path.basename(f) for f in feitos] + [""])
+                    self.vigiar_rip()
+                else:
+                    self.mostrar_relatorio(["Salvo em: " + pasta] + ["  " + os.path.basename(f) for f in feitos] +
+                                           ["Relat\u00f3rio: " + os.path.basename(rel), ""])
                 self.abas.select(2)
                 self.atualizar_barra()
-                messagebox.showinfo(TITULO, "Pronto! %d arquivo(s) TIFF e o relat\u00f3rio foram salvos em:\n%s" % (
-                    len(feitos), pasta))
+                if rip:
+                    messagebox.showinfo(TITULO, "Enviado! %d arquivo(s) TIFF na pasta quente do RIP:\n%s\n\n"
+                                                "A barra de baixo mostra quando o RIP pegar." % (len(feitos), pasta))
+                else:
+                    messagebox.showinfo(TITULO, "Pronto! %d arquivo(s) TIFF e o relat\u00f3rio foram salvos em:\n%s" % (
+                        len(feitos), pasta))
             elif tipo == "cancelado":
-                messagebox.showinfo(TITULO, "Salvamento cancelado. O arquivo que estava sendo salvo foi descartado.")
+                messagebox.showinfo(TITULO, "Cancelado. O arquivo que estava sendo gravado foi descartado.")
             elif tipo == "erro":
                 messagebox.showerror(TITULO, "Erro ao salvar:\n%s\n\n%s" % (r, det[-1500:]))
 
-        Trabalho(self.raiz, "Salvando o encaixe", tarefa, fim)
+        Trabalho(self.raiz, "Enviando para o RIP" if rip else "Salvando o encaixe", tarefa, fim)
 
 
 def iniciar():

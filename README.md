@@ -17,7 +17,7 @@ O GitHub gera um Setup novo sozinho a cada mudança no programa (aba **Actions**
 
 A tela é dividida em 3 partes, no estilo do Edge Print: à esquerda a grade e a lista de peças, no meio a
 prévia do encaixe com réguas em cm (em cima a largura, do lado o comprimento) e à direita as configurações
-(abas Arquivo, Encaixe e Relatório). Na barra de cima: adicionar peças, Calcular, + Adicionar peças e Salvar TIFF.
+(abas Arquivo, Encaixe e Relatório). Na barra de cima: adicionar peças, Calcular, + Adicionar peças, Salvar TIFF, Enviar para o RIP e Limpar encaixe.
 Na prévia: ◀ ▶ troca de encaixe, − / + / Ajustar mudam o zoom (Ctrl + roda do mouse também), e a barra
 de baixo mostra a posição do cursor em cm.
 
@@ -41,6 +41,11 @@ Se estiver bom, **Salvar TIFF** pergunta a pasta (abre na última usada) e grava
 
 - `ENCAIXE 01.tif`, `ENCAIXE 02.tif`... em 200 DPI, Adobe RGB (1998), compressão ZIP;
 - o relatório `.txt` com as peças de cada encaixe e o comprimento total.
+
+**Enviar para o RIP** grava os TIFF direto na pasta quente do RIP (Edge Print), escolhida uma vez na
+aba Arquivo, sem perguntar onde. Cada arquivo é gravado com outro nome e só vira `.tif` no final, então o
+RIP nunca pega um arquivo pela metade. O relatório não vai para a pasta quente (fica na aba Relatório).
+A barra de baixo mostra quantos o RIP já pegou (quando o arquivo sai da pasta).
 
 ## O que é igual e o que muda em relação ao script
 

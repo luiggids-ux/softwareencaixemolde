@@ -6,7 +6,6 @@ Cada coluna do tecido guarda os trechos ja ocupados (com a folga escolhida em vo
 pecas menores podem entrar nos vaos que ficam entre as maiores, inclusive nas laterais.
 """
 import math
-from bisect import bisect_left
 
 DPI = 200
 CELULA = 5                 # 1 celula do encaixe = 5 px (0,635 mm a 200 DPI)
