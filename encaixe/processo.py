@@ -14,7 +14,7 @@ from . import calculo, existente, imagem, nomes, perfil_cor
 from .calculo import CELULA, DPI, LIMITE_PX
 
 DA_DIREITA = True          # o encaixe comeca encostado na DIREITA e vai para a esquerda
-VERSAO = "1.7.0"
+VERSAO = "1.7.1"
 
 
 class Opcoes(object):
@@ -29,6 +29,7 @@ class Opcoes(object):
         self.nome = "ENCAIXE"
         self.pasta_saida = ""
         self.bases = []           # encaixes ja salvos para continuar (TIFF ou JPEG)
+        self.separar_mm = 1.0     # branco minimo entre pecas soltas do mesmo arquivo para separar
 
 
 class Item(object):
@@ -151,7 +152,7 @@ def calcular(itens, op, progresso=None, cancelado=None, anterior=None):
             mostrar("Lendo " + it.nome + " (" + str(i + 1) + " de " + str(n) + ")", 2 + int(48 * i / max(1, n)))
             try:
                 ms = imagem.preparar_molde(it.arquivo, it.nome, op.tolerancia, it.deitar, icc, res.pasta_tmp,
-                                           len(res.moldes) + i + 1000 * len(res.anteriores), separar=it.separar)
+                                           len(res.moldes) + i + 1000 * len(res.anteriores), separar=it.separar, dist_mm=op.separar_mm)
             except calculo.Cancelado:
                 raise
             except MemoryError:

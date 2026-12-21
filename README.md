@@ -43,7 +43,7 @@ Se estiver bom, **Salvar TIFF** pergunta a pasta (abre na última usada) e grava
 - o relatório `.txt` com as peças de cada encaixe e o comprimento total.
 
 **Separar peças soltas** (tesoura ✂ em "Ajustar as peças selecionadas", ou para todos os arquivos na aba
-Encaixe): quando um JPEG tem várias peças com 3 mm ou mais de branco entre elas, cada uma vira uma peça
+Encaixe): quando um JPEG tem várias peças com pelo menos a distância escolhida na aba Encaixe (padrão 1 mm, mínimo 1 mm) de branco entre elas, cada uma vira uma peça
 própria e pode ir para um vão diferente. Pedaços mais próximos que isso continuam juntos. A quantidade
 continua sendo a do arquivo.
 

@@ -85,7 +85,7 @@ def perfil_de_tinta(tinta):
     return topo, base
 
 
-def preparar_molde(caminho, nome, tol, deitar, icc_destino, pasta_tmp, indice, separar=False):
+def preparar_molde(caminho, nome, tol, deitar, icc_destino, pasta_tmp, indice, separar=False, dist_mm=1.0):
     """Abre o JPEG, tira o branco de fora (varinha magica nas bordas), recorta e le o formato.
     separar=True: cada peca solta do arquivo vira um Molde (devolve lista)."""
     img, cor = _abrir(caminho, icc_destino, deitar)
@@ -134,7 +134,7 @@ def preparar_molde(caminho, nome, tol, deitar, icc_destino, pasta_tmp, indice, s
     del fundo
     if not peca.any():
         raise ValueError("a pe\u00e7a ficou vazia depois de tirar o branco (toler\u00e2ncia alta demais?)")
-    grupos = separar_grupos(peca) if separar else [None]
+    grupos = separar_grupos(peca, dist_mm) if separar else [None]
     moldes = []
     for k, caixa in enumerate(grupos):
         if caixa is None:
@@ -155,21 +155,25 @@ def preparar_molde(caminho, nome, tol, deitar, icc_destino, pasta_tmp, indice, s
     return moldes if separar else moldes[0]
 
 
-DIST_SEPARAR_MM = 3.0      # pecas do mesmo arquivo com pelo menos isso de branco entre elas viram pecas separadas
+DIST_SEPARAR_MM = 1.0      # padrao: pecas do mesmo arquivo com pelo menos isso de branco entre elas viram pecas separadas
 MIN_PX = 80                # pontinhos menores que isso (sujeira do JPEG) nao viram peca
 
 
-def separar_grupos(peca):
-    """Acha as pecas soltas dentro de um arquivo. Pedacos a menos de DIST_SEPARAR_MM um do outro ficam juntos.
+def separar_grupos(peca, dist_mm=DIST_SEPARAR_MM):
+    """Acha as pecas soltas dentro de um arquivo. Pedacos a menos de dist_mm um do outro ficam juntos.
     Devolve [((t, b, l, r), rotulo, rotulos_reduzidos, fator)], de cima para baixo."""
-    f = 4                                          # trabalha reduzido 4x (rapido e leve)
     h, w = peca.shape
+    dist_mm = max(1.0, float(dist_mm))
+    dist_px = dist_mm / 25.4 * DPI
+    # distancias pequenas precisam do tamanho real; arquivos enormes com distancia grande podem ser reduzidos
+    f = 1 if (dist_mm < 3 or h * w <= 40_000_000) else 2
     H, W = -(-h // f) * f, -(-w // f) * f
     m = np.zeros((H, W), dtype=bool)
     m[:h, :w] = peca
-    red = m.reshape(H // f, f, W // f, f).any(axis=(1, 3))
+    red = m.reshape(H // f, f, W // f, f).any(axis=(1, 3)) if f > 1 else m
     del m
-    raio = max(1, int(round(DIST_SEPARAR_MM / 25.4 * DPI / 2.0 / f)))   # metade da distancia para cada lado
+    # cada pedaco cresce "raio" para cada lado: juntam os que tem menos de dist_px de branco entre eles
+    raio = max(1, int((dist_px - 1) // 2) // f)
     yy, xx = np.mgrid[-raio:raio + 1, -raio:raio + 1]
     disco = (yy * yy + xx * xx) <= raio * raio
     junto = ndimage.binary_dilation(red, structure=disco)

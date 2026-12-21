@@ -355,7 +355,7 @@ class Aplicativo(object):
         self.bt_sep.pack(side="left", padx=(4, 0))
         self.bt_lixo = ttk.Button(lp, command=self.remover)
         self.bt_lixo.pack(side="left", padx=(4, 0))
-        Dica(self.bt_sep, "Separar as pe\u00e7as soltas do arquivo (\u2702 na lista). Clique de novo para desfazer")
+        Dica(self.bt_sep, "Separar as pe\u00e7as soltas do arquivo (\u2702 na lista; dist\u00e2ncia na aba Encaixe). Clique de novo para desfazer")
         Dica(self.bt_girar, "Girar: cada clique alterna entre 180\u00b0 e 90\u00b0")
         Dica(self.bt_tirar, "Tirar a rota\u00e7\u00e3o")
         Dica(self.bt_lixo, "Excluir da lista")
@@ -436,6 +436,7 @@ class Aplicativo(object):
         self.v_par = tk.BooleanVar(value=c.get("parMangas", True))
         self.v_vaos = tk.BooleanVar(value=c.get("vaos", True))
         self.v_sep = tk.BooleanVar(value=c.get("separarTodos", False))
+        self.v_sep_mm = tk.StringVar(value=c.get("separarMm", "1"))
         self.bases = []
         self.v_larg.trace_add("write", lambda *a: self.desenhar_previa() if self.res is None else None)
 
@@ -507,7 +508,10 @@ class Aplicativo(object):
                         variable=self.v_par).grid(row=4, column=0, columnspan=2, sticky="w", pady=(10, 2))
         ttk.Checkbutton(pc, text="Encaixar pe\u00e7as nos v\u00e3os das outras",
                         variable=self.v_vaos).grid(row=5, column=0, columnspan=2, sticky="w", pady=2)
-        ttk.Checkbutton(pc, text="Separar as pe\u00e7as soltas de todos os arquivos\n(com 3 mm ou mais de branco entre elas)",
+        ttk.Label(pc, text="Separar pe\u00e7as soltas com branco de (mm):").grid(row=6, column=0, sticky="w", pady=(10, 2))
+        ttk.Spinbox(pc, from_=1, to=50, increment=0.5, width=5, textvariable=self.v_sep_mm,
+                    justify="center").grid(row=6, column=1, sticky="w", pady=(10, 2))
+        ttk.Checkbutton(pc, text="Separar as pe\u00e7as soltas de todos os arquivos\n(sen\u00e3o, s\u00f3 os marcados com \u2702)",
                         variable=self.v_sep, command=self.redesenhar).grid(row=7, column=0, columnspan=2, sticky="w", pady=2)
         ttk.Label(pc, text="As fileiras come\u00e7am na DIREITA (a sobra fica do lado esquerdo).",
                   style="Dica.TLabel", wraplength=290).grid(row=8, column=0, columnspan=2, sticky="w", pady=(10, 0))
@@ -1229,6 +1233,7 @@ class Aplicativo(object):
         op.nome = processo.limpar_nome(self.v_nome.get())
         op.pasta_saida = self.v_saida.get()
         op.bases = list(self.bases) if self.v_modo.get() == "continuar" else []
+        op.separar_mm = max(1.0, numero(self.v_sep_mm.get(), 1.0))
         return op
 
     def salvar_cfg(self, op):
@@ -1237,6 +1242,7 @@ class Aplicativo(object):
         c["deitam"] = sorted(self.deitam)
         c["separam"] = sorted(self.separam)
         c["separarTodos"] = bool(self.v_sep.get())
+        c["separarMm"] = self.v_sep_mm.get()
         c["largura"] = self.v_larg.get()
         c["nome"] = op.nome
         c["comprimento"] = self.v_comp.get()
