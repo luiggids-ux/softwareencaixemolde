@@ -13,7 +13,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageTk
 
-from . import calculo, nomes, processo
+from . import calculo, icones, nomes, processo
 from .calculo import DPI as DPI_ARQ
 
 TOTAL_CONFIRMAR = 500
@@ -80,6 +80,32 @@ def texto_rotacao(girar, deitar):
 
 def eh_jpeg(n):
     return n.lower().endswith((".jpg", ".jpeg", ".jpe"))
+
+
+class Dica(object):
+    """Textinho que aparece com o mouse em cima de um botao."""
+
+    def __init__(self, w, texto):
+        self.w, self.texto, self.win = w, texto, None
+        w.bind("<Enter>", self.mostrar, add="+")
+        w.bind("<Leave>", self.esconder, add="+")
+        w.bind("<ButtonPress>", self.esconder, add="+")
+
+    def mostrar(self, _e=None):
+        if self.win is not None:
+            return
+        x = self.w.winfo_rootx() + 4
+        y = self.w.winfo_rooty() + self.w.winfo_height() + 4
+        self.win = tk.Toplevel(self.w)
+        self.win.wm_overrideredirect(True)
+        self.win.wm_geometry("+%d+%d" % (x, y))
+        tk.Label(self.win, text=self.texto, background="#ffffe0", relief="solid", borderwidth=1,
+                 padx=6, pady=2).pack()
+
+    def esconder(self, _e=None):
+        if self.win is not None:
+            self.win.destroy()
+            self.win = None
 
 
 class MoldeLista(object):
@@ -293,7 +319,7 @@ class Aplicativo(object):
         self.lista = ttk.Treeview(fa, columns=cols, show="tree headings", selectmode="extended", height=6)
         self.lista.heading("#0", text="Arquivo")
         self.lista.column("#0", width=150, minwidth=80)
-        for c, t, w in (("tam", "Tam.", 38), ("por", "Vezes", 44), ("qtd", "Qtd.", 70),
+        for c, t, w in (("tam", "Tam.", 38), ("por", "Vezes", 44), ("qtd", "Qtd.", 84),
                         ("rot", "Rota\u00e7\u00e3o", 70)):
             self.lista.heading(c, text=t)
             self.lista.column(c, width=w, minwidth=w, anchor="center", stretch=False)
@@ -306,10 +332,11 @@ class Aplicativo(object):
         self.lista.bind("<<TreeviewSelect>>", self.ao_selecionar)
         self.lista.bind("<Button-1>", self.clique_lista, add="+")
         self.lista.bind("<Delete>", lambda e: self.remover())
+        self.lista.bind("<Control-a>", lambda e: (self.lista.selection_set(self.lista.get_children()), "break")[1])
+        self.lista.bind("<Control-A>", lambda e: (self.lista.selection_set(self.lista.get_children()), "break")[1])
         gb = ttk.Frame(pl)
         gb.pack(fill="x", pady=(4, 0))
-        ttk.Button(gb, text="Remover selecionados", command=self.remover).pack(side="left")
-        ttk.Button(gb, text="Limpar lista", command=self.limpar).pack(side="left", padx=4)
+        ttk.Button(gb, text="Limpar lista", command=self.limpar).pack(side="left")
         self.lbl_aviso = ttk.Label(pl, text="", style="Aviso.TLabel", wraplength=380)
         self.lbl_aviso.pack(anchor="w", pady=(2, 0))
 
@@ -318,26 +345,35 @@ class Aplicativo(object):
         aj.pack(fill="x", pady=(6, 0))
         self.lbl_sel = ttk.Label(aj, text="Nenhuma selecionada", style="Dica.TLabel")
         self.lbl_sel.grid(row=0, column=0, columnspan=6, sticky="w")
-        self.ed_tam = tk.StringVar()
-        self.ed_por = tk.StringVar()
-        self.ed_fixa = tk.StringVar()
-        for i, (txt, var) in enumerate((("Tam.", self.ed_tam), ("Vezes", self.ed_por), ("Qtd. manual", self.ed_fixa))):
-            ttk.Label(aj, text=txt).grid(row=1, column=i * 2, sticky="e", padx=(0 if i == 0 else 8, 2))
-            ttk.Entry(aj, textvariable=var, width=5).grid(row=1, column=i * 2 + 1, sticky="w")
-        ttk.Button(aj, text="Aplicar", command=self.aplicar).grid(row=1, column=6, padx=(8, 0))
-        self.v_gir = tk.BooleanVar()
-        self.v_dei = tk.BooleanVar()
+        self.ic_girar = ImageTk.PhotoImage(icones.girar(22))
+        self.ic_tirar = ImageTk.PhotoImage(icones.tirar_giro(22))
+        self.ic_lixo = ImageTk.PhotoImage(icones.lixeira(22))
         lp = ttk.Frame(aj)
-        lp.grid(row=2, column=0, columnspan=7, sticky="w", pady=(4, 0))
-        self.ck_gir = ttk.Checkbutton(lp, text="Girar 180\u00b0", variable=self.v_gir,
-                                      command=lambda: self.def_giro(self.v_gir.get()))
-        self.ck_gir.pack(side="left")
-        self.ck_dei = ttk.Checkbutton(lp, text="Deitar 90\u00b0", variable=self.v_dei,
-                                      command=lambda: self.def_deitar(self.v_dei.get()))
-        self.ck_dei.pack(side="left", padx=10)
-        ttk.Button(lp, text="Tirar de todas", command=self.tirar_todos).pack(side="left")
-        ttk.Label(aj, text="Quantidade = grade \u00d7 vezes. Clique na Rota\u00e7\u00e3o da lista para trocar s\u00f3 uma pe\u00e7a (- / 180\u00b0 / 90\u00b0 / 270\u00b0).",
-                  style="Dica.TLabel", wraplength=380).grid(row=3, column=0, columnspan=7, sticky="w", pady=(4, 0))
+        lp.grid(row=1, column=0, sticky="w", pady=(4, 0))
+        self.bt_girar = ttk.Button(lp, image=self.ic_girar, command=self.alternar_rotacao)
+        self.bt_girar.pack(side="left")
+        self.bt_tirar = ttk.Button(lp, image=self.ic_tirar, command=self.tirar_rotacao)
+        self.bt_tirar.pack(side="left", padx=(4, 0))
+        self.bt_lixo = ttk.Button(lp, image=self.ic_lixo, command=self.remover)
+        self.bt_lixo.pack(side="left", padx=(4, 0))
+        Dica(self.bt_girar, "Girar: cada clique alterna entre 180\u00b0 e 90\u00b0")
+        Dica(self.bt_tirar, "Tirar a rota\u00e7\u00e3o")
+        Dica(self.bt_lixo, "Excluir da lista")
+        self.lbl_rot = ttk.Label(lp, text="", width=10)
+        self.lbl_rot.pack(side="left", padx=(8, 0))
+        ttk.Label(lp, text="Quantidade").pack(side="left", padx=(10, 4))
+        self.ed_fixa = tk.StringVar()
+        self.sp_qtd = ttk.Spinbox(lp, from_=0, to=9999, increment=1, width=6, textvariable=self.ed_fixa,
+                                  command=self.aplicar_qtd, justify="center")
+        self.sp_qtd.pack(side="left")
+        self.sp_qtd.bind("<Return>", lambda e: self.aplicar_qtd())
+        self.sp_qtd.bind("<KP_Enter>", lambda e: self.aplicar_qtd())
+        self.sp_qtd.bind("<FocusOut>", lambda e: self.aplicar_qtd())
+        self.sel_qtd = []             # pecas que estavam selecionadas quando a quantidade foi mostrada
+        self.qtd_mostrada = ""
+        ttk.Label(aj, text="A quantidade vem da grade; mudando aqui, fica manual (apague o n\u00famero para voltar "
+                           "\u00e0 grade). Tamb\u00e9m d\u00e1 para clicar na Rota\u00e7\u00e3o da lista.",
+                  style="Dica.TLabel", wraplength=380).grid(row=2, column=0, sticky="w", pady=(4, 0))
         self.estado_ajustes()
 
     def montar_meio(self, meio):
@@ -824,18 +860,10 @@ class Aplicativo(object):
         n = len(s)
         self.lbl_sel.config(text="Nenhuma selecionada" if n == 0 else ("1 pe\u00e7a selecionada" if n == 1 else
                                                                        "%d pe\u00e7as selecionadas" % n))
-        for ck, var, attr in ((self.ck_gir, self.v_gir, "girar"), (self.ck_dei, self.v_dei, "deitar")):
-            if n == 0:
-                ck.state(["disabled", "!alternate"])
-                var.set(False)
-                continue
-            ck.state(["!disabled"])
-            vals = set(getattr(m, attr) for m in s)
-            if len(vals) > 1:
-                ck.state(["alternate"])
-            else:
-                ck.state(["!alternate"])
-                var.set(vals.pop())
+        for b in (self.bt_girar, self.bt_tirar, self.bt_lixo, self.sp_qtd):
+            b.state(["!disabled"] if n else ["disabled"])
+        rots = set(texto_rotacao(m.girar, m.deitar) for m in s)
+        self.lbl_rot.config(text=("" if not rots else (rots.pop() if len(rots) == 1 else "v\u00e1rias")))
 
     def clique_lista(self, ev):
         """Clique na coluna Rotação troca so aquela linha."""
@@ -900,10 +928,16 @@ class Aplicativo(object):
             sum(g.values()), len(self.moldes), total))
         av = []
         if sem_tam:
-            av.append("%d arquivo(s) sem tamanho no nome (\"?\") entram 1 vez: informe o tamanho ou a Quantidade manual" % sem_tam)
+            av.append("%d arquivo(s) sem tamanho no nome (\"?\") entram 1 vez: confira a Quantidade" % sem_tam)
         if zerados:
             av.append("%d arquivo(s) com quantidade 0 (n\u00e3o entram)" % zerados)
         self.lbl_aviso.config(text="  |  ".join(av))
+        try:
+            digitando = self.raiz.focus_get() is self.sp_qtd
+        except (KeyError, tk.TclError):
+            digitando = False
+        if not digitando:
+            self.mostrar_qtd()
         self.estado_ajustes()
 
     def adicionar(self, caminhos):
@@ -1027,76 +1061,68 @@ class Aplicativo(object):
         return [self.moldes[int(i)] for i in self.lista.selection()]
 
     def ao_selecionar(self, _ev=None):
-        s = self.selecionados()
-        if len(s) == 1:
-            self.ed_tam.set(s[0].tam)
-            self.ed_por.set(str(s[0].por))
-            self.ed_fixa.set("" if s[0].fixa is None else str(s[0].fixa))
-        else:
-            self.ed_tam.set("")
-            self.ed_por.set("")
-            self.ed_fixa.set("")
+        self.mostrar_qtd()
         self.estado_ajustes()
 
-    def aplicar(self):
+    def mostrar_qtd(self):
         s = self.selecionados()
+        g = self.grade()
+        qs = set(self.qtd_de(m, g) for m in s)
+        self.sel_qtd = s
+        self.qtd_mostrada = str(qs.pop()) if len(qs) == 1 else ""
+        self.ed_fixa.set(self.qtd_mostrada)
+
+    def aplicar_qtd(self):
+        """Quantidade digitada ou mudada nas setinhas: vale para as pecas selecionadas (fica manual).
+        Campo vazio = a quantidade volta a vir da grade."""
+        s = self.sel_qtd
         if not s:
-            messagebox.showinfo(TITULO, "Selecione um ou mais arquivos na lista.")
             return
-        tam = nomes.tam_padrao(self.ed_tam.get())
-        try:
-            por = int(self.ed_por.get())
-        except ValueError:
-            por = 0
-        fx = self.ed_fixa.get().strip()
-        fixa = None
-        if fx != "":
+        txt = self.ed_fixa.get().strip()
+        if txt == self.qtd_mostrada:
+            return
+        if txt == "":
+            for m in s:
+                m.fixa = None
+        else:
             try:
-                fixa = int(fx)
-                if fixa < 0:
+                q = int(float(txt.replace(",", ".")))
+                if q < 0:
                     raise ValueError
             except ValueError:
-                messagebox.showwarning(TITULO, "Quantidade manual inv\u00e1lida.")
+                self.ed_fixa.set(self.qtd_mostrada)
                 return
-        um = len(s) == 1
+            for m in s:
+                m.fixa = q
+        self.redesenhar()
+        self.mostrar_qtd()
+
+    def alternar_rotacao(self):
+        """Cada clique: 180 graus, depois 90 graus, depois 180 de novo..."""
+        s = self.selecionados()
+        if not s:
+            return
+        para_90 = all(m.girar and not m.deitar for m in s)
         for m in s:
-            if tam != "" or um:
-                m.tam = tam
-            if por > 0:
-                m.por = por
-            if fixa is not None or um:
-                m.fixa = fixa
-        self.redesenhar()
+            m.girar, m.deitar = (False, True) if para_90 else (True, False)
+        self._guardar_rotacao(s)
 
-    def mudar_giro(self, lst, girar):
-        for m in lst:
-            m.girar = girar
-            (self.giram.add if girar else self.giram.discard)(nomes.base_giro(m.nome))
-        self.redesenhar()
-
-    def mudar_deitar(self, lst, deitar):
-        for m in lst:
-            m.deitar = deitar
-            (self.deitam.add if deitar else self.deitam.discard)(nomes.base_giro(m.nome))
-        self.redesenhar()
-
-    def def_giro(self, girar):
+    def tirar_rotacao(self):
         s = self.selecionados()
-        if s:
-            self.mudar_giro(s, girar)
+        for m in s:
+            m.girar = m.deitar = False
+        self._guardar_rotacao(s)
 
-    def def_deitar(self, deitar):
-        s = self.selecionados()
-        if s:
-            self.mudar_deitar(s, deitar)
-
-    def tirar_todos(self):
-        if self.moldes and messagebox.askyesno(TITULO, "Tirar o giro de 180\u00b0 e o deitar 90\u00b0 de todas as pe\u00e7as da lista?"):
-            self.mudar_giro(self.moldes, False)
-            self.mudar_deitar(self.moldes, False)
+    def _guardar_rotacao(self, lst):
+        for m in lst:
+            (self.giram.add if m.girar else self.giram.discard)(nomes.base_giro(m.nome))
+            (self.deitam.add if m.deitar else self.deitam.discard)(nomes.base_giro(m.nome))
+        self.redesenhar()
 
     def remover(self):
         idx = set(int(i) for i in self.lista.selection())
+        if not idx:
+            return
         self.moldes = [m for i, m in enumerate(self.moldes) if i not in idx]
         self.lista.selection_set(())
         self.redesenhar()
