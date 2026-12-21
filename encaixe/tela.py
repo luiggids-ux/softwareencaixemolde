@@ -67,6 +67,17 @@ def numero(txt, padrao):
         return padrao
 
 
+def texto_rotacao(girar, deitar):
+    """Coluna Rotacao: deitar = 90 graus (horario); deitar + girar = 270 graus."""
+    if girar and deitar:
+        return "270\u00b0"
+    if deitar:
+        return "90\u00b0"
+    if girar:
+        return "180\u00b0"
+    return "-"
+
+
 def eh_jpeg(n):
     return n.lower().endswith((".jpg", ".jpeg", ".jpe"))
 
@@ -273,12 +284,12 @@ class Aplicativo(object):
         pl.pack(fill="both", expand=True, pady=(6, 0))
         fa = ttk.Frame(pl)
         fa.pack(fill="both", expand=True)
-        cols = ("tam", "por", "qtd", "girar", "deitar")
+        cols = ("tam", "por", "qtd", "rot")
         self.lista = ttk.Treeview(fa, columns=cols, show="tree headings", selectmode="extended", height=6)
         self.lista.heading("#0", text="Arquivo")
         self.lista.column("#0", width=150, minwidth=80)
         for c, t, w in (("tam", "Tam.", 38), ("por", "Vezes", 44), ("qtd", "Qtd.", 70),
-                        ("girar", "Girar", 44), ("deitar", "Deitar", 44)):
+                        ("rot", "Rota\u00e7\u00e3o", 70)):
             self.lista.heading(c, text=t)
             self.lista.column(c, width=w, minwidth=w, anchor="center", stretch=False)
         self.lista.tag_configure("zero", foreground="#999")
@@ -320,7 +331,7 @@ class Aplicativo(object):
                                       command=lambda: self.def_deitar(self.v_dei.get()))
         self.ck_dei.pack(side="left", padx=10)
         ttk.Button(lp, text="Tirar de todas", command=self.tirar_todos).pack(side="left")
-        ttk.Label(aj, text="Quantidade = grade \u00d7 vezes. Clique no Sim / - da lista para trocar s\u00f3 uma pe\u00e7a.",
+        ttk.Label(aj, text="Quantidade = grade \u00d7 vezes. Clique na Rota\u00e7\u00e3o da lista para trocar s\u00f3 uma pe\u00e7a (- / 180\u00b0 / 90\u00b0 / 270\u00b0).",
                   style="Dica.TLabel", wraplength=380).grid(row=3, column=0, columnspan=7, sticky="w", pady=(4, 0))
         self.estado_ajustes()
 
@@ -727,18 +738,21 @@ class Aplicativo(object):
                 var.set(vals.pop())
 
     def clique_lista(self, ev):
-        """Clique na coluna Girar/Deitar troca so aquela linha."""
+        """Clique na coluna Rotação troca so aquela linha."""
         if self.lista.identify_region(ev.x, ev.y) != "cell":
             return
         col = self.lista.identify_column(ev.x)
         iid = self.lista.identify_row(ev.y)
-        if not iid or col not in ("#4", "#5"):
+        if not iid or col != "#4":
             return
         m = self.moldes[int(iid)]
-        if col == "#4":
-            self.mudar_giro([m], not m.girar)
-        else:
-            self.mudar_deitar([m], not m.deitar)
+        # cada clique passa para a proxima: sem rotacao -> 180 -> 90 -> 270 -> sem rotacao
+        ordem = [(False, False), (True, False), (False, True), (True, True)]
+        g, d = ordem[(ordem.index((m.girar, m.deitar)) + 1) % 4]
+        m.girar, m.deitar = g, d
+        (self.giram.add if g else self.giram.discard)(nomes.base_giro(m.nome))
+        (self.deitam.add if d else self.deitam.discard)(nomes.base_giro(m.nome))
+        self.redesenhar()
         return "break"
 
     # ------------------------------------------------------------ grade e lista
@@ -779,7 +793,7 @@ class Aplicativo(object):
             self.lista.insert("", "end", iid=iid, text=os.path.basename(m.arquivo), tags=tags,
                               values=(m.tam or "?", "-" if m.fixa is not None else m.por,
                                       str(q) + (" (manual)" if m.fixa is not None else ""),
-                                      "Sim" if m.girar else "-", "Sim" if m.deitar else "-"))
+                                      texto_rotacao(m.girar, m.deitar)))
             if iid in sel:
                 self.lista.selection_add(iid)
         self.lbl_total.config(text="Grade: %d unidade(s)  |  %d JPEG  |  %d pe\u00e7a(s) no encaixe" % (
