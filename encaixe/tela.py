@@ -227,6 +227,7 @@ class Aplicativo(object):
         self.bt_calc = bt("\u25b6 Calcular encaixe", self.calcular, "Principal.TButton")
         self.bt_add = bt("+ Adicionar pe\u00e7as", self.comecar_adicionar)
         self.bt_salvar = bt("\U0001F4BE Salvar TIFF", self.salvar)
+        self.bt_limpar = bt("\u2715 Limpar encaixe", self.limpar_encaixe)
         ttk.Label(barra, text="v" + processo.VERSAO, style="Dica.TLabel").pack(side="right")
         ttk.Separator(r).pack(fill="x")
 
@@ -621,6 +622,7 @@ class Aplicativo(object):
         tem = self.res is not None and bool(self.res.rolos)
         n = len(self.res.rolos) if tem else 0
         self.bt_salvar.state(["!disabled"] if tem else ["disabled"])
+        self.bt_limpar.state(["!disabled"] if self.res is not None and self.continuando is None else ["disabled"])
         self.bt_add.state(["!disabled"] if tem and self.continuando is None else ["disabled"])
         if tem:
             tot = sum(calculo.cm(r.ext) for r in self.res.rolos)
@@ -697,6 +699,24 @@ class Aplicativo(object):
         self.guardado = None
         self.continuando = None
         self.redesenhar()
+        self.atualizar_barra()
+
+    def limpar_encaixe(self):
+        """Tira o encaixe calculado da tela. A lista de pecas e a grade continuam."""
+        if self.res is None or self.continuando is not None:
+            return
+        if self.res.rolos and not self.salvos:
+            if not messagebox.askyesno(TITULO, "O encaixe calculado ainda n\u00e3o foi salvo.\n\nLimpar mesmo assim?"):
+                return
+        self.res.limpar()
+        self.res = None
+        self.salvos = []
+        self.indice = 0
+        self.imagens = {}
+        self.zoom = None
+        self.desenhar_previa()
+        self.canvas.yview_moveto(0)
+        self.mostrar_relatorio()
         self.atualizar_barra()
 
     def voltar_previa(self):
