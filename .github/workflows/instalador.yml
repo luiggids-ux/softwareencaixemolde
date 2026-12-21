@@ -36,7 +36,7 @@ jobs:
           v=$(python -c "import re;print(re.search(r'VERSAO = \"([^\"]+)\"', open('encaixe/processo.py', encoding='utf-8').read()).group(1))")
           echo "v=$v" >> "$GITHUB_OUTPUT"
       - name: Montar o programa (PyInstaller)
-        run: pyinstaller --noconfirm --windowed --name FilaMaker --icon recursos\filamaker.ico --add-data "recursos;recursos" FilaMaker.py
+        run: pyinstaller --noconfirm --windowed --collect-all tkinterdnd2 --name FilaMaker --icon recursos\filamaker.ico --add-data "recursos;recursos" FilaMaker.py
       - name: Inno Setup
         shell: pwsh
         run: |

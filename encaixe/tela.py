@@ -196,7 +196,6 @@ class Aplicativo(object):
         self.res = None              # encaixe calculado mostrado na previa
         self.salvos = []             # nomes dos arquivos depois de salvar
         self.salvos_rip = None       # nome da impressora quando o "salvar" foi o Enviar para o RIP
-        self.indice = 0
         self.zoom = None             # None = ajustar a largura
         self.imagens = {}
         self.fotos = []
@@ -250,7 +249,7 @@ class Aplicativo(object):
         bt("+ Pasta", self.add_pasta)
         bt("+ Colar caminho", self.colar_caminho)
         sep()
-        self.bt_calc = bt("\u25b6 Calcular encaixe", self.calcular, "Principal.TButton")
+        bt("\u25b6 Calcular encaixe", self.calcular, "Principal.TButton")
         self.bt_add = bt("+ Adicionar pe\u00e7as", self.comecar_adicionar)
         self.bt_salvar = bt("\U0001F4BE Salvar TIFF", self.salvar)
         self.bt_rip = bt("\U0001F5A8 Enviar para o RIP", self.enviar_rip)
@@ -264,7 +263,6 @@ class Aplicativo(object):
                                   font=("Segoe UI", 9, "bold"), justify="left")
         self.lbl_faixa.pack(side="left")
         ttk.Button(self.faixa, text="Desistir de adicionar", command=self.desistir_adicionar).pack(side="right")
-        ttk.Button(self.faixa, text="Voltar ao encaixe", command=self.voltar_previa).pack(side="right", padx=6)
 
         # barra de status embaixo
         rod = ttk.Frame(r)
@@ -330,6 +328,7 @@ class Aplicativo(object):
         self.lista.pack(side="left", fill="both", expand=True)
         sb.pack(side="left", fill="y")
         self.lista.bind("<<TreeviewSelect>>", self.ao_selecionar)
+        self.ativar_arrastar(self.lista)
         self.lista.bind("<Button-1>", self.clique_lista, add="+")
         self.lista.bind("<Delete>", lambda e: self.remover())
         self.lista.bind("<Control-a>", lambda e: (self.lista.selection_set(self.lista.get_children()), "break")[1])
@@ -383,6 +382,9 @@ class Aplicativo(object):
         self.lbl_enc = ttk.Label(cab, text="", style="Info.TLabel")
         self.lbl_enc.pack(side="left", padx=4)
         ttk.Button(cab, text="Ajustar", command=self.zoom_ajustar).pack(side="right")
+        self.bt_guias = ttk.Button(cab, text="Limpar guias", command=self.limpar_guias)
+        self.bt_guias.pack(side="right", padx=(0, 10))
+        Dica(self.bt_guias, "Puxe uma guia clicando e arrastando a r\u00e9gua de cima ou a do lado")
         ttk.Button(cab, text="+", width=3, command=lambda: self.mudar_zoom(1.4)).pack(side="right", padx=2)
         ttk.Button(cab, text="\u2212", width=3, command=lambda: self.mudar_zoom(1 / 1.4)).pack(side="right")
         grade = ttk.Frame(meio)
@@ -395,7 +397,7 @@ class Aplicativo(object):
         self.regua_x.grid(row=0, column=1, sticky="ew")
         self.regua_y = tk.Canvas(grade, width=R + 8, highlightthickness=0)
         self.regua_y.grid(row=1, column=0, sticky="ns")
-        self.canvas = tk.Canvas(grade, highlightthickness=0)
+        self.canvas = tk.Canvas(grade, highlightthickness=0, closeenough=4.0)   # guia fina facil de pegar
         self.canvas.grid(row=1, column=1, sticky="nsew")
         sy = ttk.Scrollbar(grade, orient="vertical", command=self.rolar_y)
         sy.grid(row=1, column=2, sticky="ns")
@@ -405,12 +407,26 @@ class Aplicativo(object):
         self.canvas.configure(yscrollcommand=self.ao_rolar_y, xscrollcommand=self.ao_rolar_x)
         grade.rowconfigure(1, weight=1)
         grade.columnconfigure(1, weight=1)
-        self.canvas.bind("<Configure>", lambda e: self.desenhar_previa(rapido=True))
+        self.canvas.bind("<Configure>", lambda e: self.desenhar_previa())
         self.canvas.bind("<MouseWheel>", self.roda)
         self.canvas.bind("<Button-4>", lambda e: self.canvas.yview_scroll(-3, "units"))
         self.canvas.bind("<Button-5>", lambda e: self.canvas.yview_scroll(3, "units"))
         self.canvas.bind("<Motion>", self.mostrar_posicao)
         self.regua_x.bind("<Configure>", lambda e: self.desenhar_reguas())
+        # guias (como no Photoshop): puxa da regua de cima = guia deitada; da regua do lado = guia em pe
+        self.guias = []          # [("h" ou "v", cm)]
+        self.arrasto = None
+        for rg, tipo in ((self.regua_x, "h"), (self.regua_y, "v")):
+            rg.configure(cursor="sb_v_double_arrow" if tipo == "h" else "sb_h_double_arrow")
+            rg.bind("<ButtonPress-1>", lambda e, t=tipo: self.guia_comecar(t, None, e))
+            rg.bind("<B1-Motion>", self.guia_mover)
+            rg.bind("<ButtonRelease-1>", self.guia_soltar)
+        self.canvas.tag_bind("guia", "<ButtonPress-1>", self.guia_pegar)
+        self.canvas.tag_bind("guia", "<Double-Button-1>", self.guia_digitar)
+        self.canvas.tag_bind("guia", "<Enter>", lambda e: self.canvas.configure(cursor="fleur"))
+        self.canvas.tag_bind("guia", "<Leave>", lambda e: self.canvas.configure(cursor=""))
+        self.canvas.bind("<B1-Motion>", self.guia_mover)
+        self.canvas.bind("<ButtonRelease-1>", self.guia_soltar)
         self.regua_y.bind("<Configure>", lambda e: self.desenhar_reguas())
 
     def montar_direita(self, dirp):
@@ -575,7 +591,7 @@ class Aplicativo(object):
             return self.res.larguraPx
         return int(round(numero(self.v_larg.get(), 150) / 2.54 * DPI_ARQ))
 
-    def desenhar_previa(self, rapido=False):
+    def desenhar_previa(self):
         if not hasattr(self, "canvas"):
             return
         cv = self.canvas
@@ -630,7 +646,125 @@ class Aplicativo(object):
                            width=max(120, w - 40))
         cv.configure(scrollregion=(0, 0, max(cw, w + 2 * M), h + 2 * M))
         self.desenhar_imagens()
+        self.desenhar_guias()
         self.desenhar_reguas()
+
+    # ------------------------------------------------------------ guias
+    def _cm_do_ponteiro(self, tipo, e):
+        """Posicao (cm) do ponteiro na previa e se ele esta dentro da area da previa."""
+        cv = self.canvas
+        x = e.x_root - cv.winfo_rootx()
+        y = e.y_root - cv.winfo_rooty()
+        dentro = 0 <= x < cv.winfo_width() and 0 <= y < cv.winfo_height()
+        ppc = self.px_por_cm()
+        if tipo == "h":
+            cm = (cv.canvasy(y) - self.MARGEM) / ppc
+        else:
+            cm = (cv.canvasx(x) - self.MARGEM) / ppc
+        return max(0.0, round(cm, 1)), dentro
+
+    def guia_comecar(self, tipo, indice, e):
+        if not hasattr(self, "z_atual"):
+            return
+        self.arrasto = [tipo, indice]
+        self.guia_mover(e)
+
+    def guia_pegar(self, e):
+        item = self.canvas.find_withtag("current")
+        if not item:
+            return
+        for t in self.canvas.gettags(item[0]):
+            if t.startswith("g_"):
+                k = int(t[2:])
+                self.guia_comecar(self.guias[k][0], k, e)
+                return "break"
+
+    def guia_mover(self, e):
+        if self.arrasto is None:
+            return
+        tipo, k = self.arrasto
+        cm, dentro = self._cm_do_ponteiro(tipo, e)
+        self.canvas.delete("arrasto")
+        if dentro:
+            self._desenhar_uma(tipo, cm, None, "arrasto")
+        if k is not None:
+            self.canvas.itemconfigure("g_%d" % k, state="hidden")
+        self.status_pos = "   |   guia: %s cm%s" % (("%.1f" % cm).replace(".", ","),
+                                                   "" if dentro else "  (solte fora da pr\u00e9via para apagar)")
+        self.atualizar_status()
+
+    def guia_soltar(self, e):
+        if self.arrasto is None:
+            return
+        tipo, k = self.arrasto
+        self.arrasto = None
+        self.canvas.delete("arrasto")
+        cm, dentro = self._cm_do_ponteiro(tipo, e)
+        if k is not None:
+            if dentro:
+                self.guias[k] = (tipo, cm)
+            else:
+                del self.guias[k]            # levou de volta para a regua: apaga
+        elif dentro:
+            self.guias.append((tipo, cm))
+        self.status_pos = ""
+        self.desenhar_guias()
+        self.atualizar_status()
+
+    def guia_digitar(self, e):
+        from tkinter import simpledialog
+        item = self.canvas.find_withtag("current")
+        k = next((int(t[2:]) for t in (self.canvas.gettags(item[0]) if item else ()) if t.startswith("g_")), None)
+        if k is None:
+            return
+        self.arrasto = None
+        tipo, cm = self.guias[k]
+        v = simpledialog.askstring(TITULO, "Posi\u00e7\u00e3o da guia (cm a partir do zero):",
+                                   initialvalue=("%.1f" % cm).replace(".", ","), parent=self.raiz)
+        if v is None:
+            self.desenhar_guias()
+            return
+        try:
+            self.guias[k] = (tipo, max(0.0, float(v.replace(",", ".").strip())))
+        except ValueError:
+            pass
+        self.desenhar_guias()
+        return "break"
+
+    def limpar_guias(self):
+        self.guias = []
+        self.desenhar_guias()
+
+    def _desenhar_uma(self, tipo, cm, k, tag):
+        cv = self.canvas
+        M = self.MARGEM
+        p = M + cm * self.px_por_cm()
+        sr = cv.cget("scrollregion").split()
+        largura = float(sr[2]) if sr else cv.winfo_width()
+        altura = float(sr[3]) if sr else cv.winfo_height()
+        tags = (tag,) if k is None else (tag, "g_%d" % k)
+        cor = "#00b4ff"
+        txt = ("%.1f cm" % cm).replace(".", ",")
+        if tipo == "h":
+            cv.create_line(0, p, largura, p, fill=cor, width=2, tags=tags)
+            t = cv.create_text(cv.canvasx(4), p - 2, text=txt, anchor="sw", fill=cor,
+                               font=("Segoe UI", 8, "bold"), tags=tags)
+        else:
+            cv.create_line(p, 0, p, altura, fill=cor, width=2, tags=tags)
+            t = cv.create_text(p + 3, cv.canvasy(4), text=txt, anchor="nw", fill=cor,
+                               font=("Segoe UI", 8, "bold"), tags=tags)
+        bx = cv.bbox(t)
+        if bx:
+            f = cv.create_rectangle(bx[0] - 2, bx[1] - 1, bx[2] + 2, bx[3] + 1, fill="#1b1b1b", outline="", tags=tags)
+            cv.tag_lower(f, t)
+
+    def desenhar_guias(self):
+        if not hasattr(self, "z_atual"):
+            return
+        self.canvas.delete("guia")
+        for k, (tipo, cm) in enumerate(self.guias):
+            self._desenhar_uma(tipo, cm, k, "guia")
+        self.bt_guias.state(["!disabled"] if self.guias else ["disabled"])
 
     def desenhar_imagens(self):
         """Poe na previa so o pedaco dos encaixes que esta na tela (mais uma margem), para o zoom
@@ -731,11 +865,15 @@ class Aplicativo(object):
         self.sy.set(a, b)
         self.desenhar_reguas()
         self.agendar_imagens()
+        if self.guias and self.arrasto is None:
+            self.desenhar_guias()
 
     def ao_rolar_x(self, a, b):
         self.sx.set(a, b)
         self.desenhar_reguas()
         self.agendar_imagens()
+        if self.guias and self.arrasto is None:
+            self.desenhar_guias()
 
     def roda(self, e):
         if e.state & 0x0004:      # Ctrl + roda = zoom
@@ -827,7 +965,6 @@ class Aplicativo(object):
         self.res = res
         self.salvos = []
         self.salvos_rip = None
-        self.indice = 0
         self.imagens = {}
         self.desenhar_previa()
         self.canvas.yview_moveto(0)
@@ -876,16 +1013,12 @@ class Aplicativo(object):
         self.res = None
         self.salvos = []
         self.salvos_rip = None
-        self.indice = 0
         self.imagens = {}
         self.zoom = None
         self.desenhar_previa()
         self.canvas.yview_moveto(0)
         self.mostrar_relatorio()
         self.atualizar_barra()
-
-    def voltar_previa(self):
-        self._sair_adicionar(True)
 
     def desistir_adicionar(self):
         self._sair_adicionar(True)
@@ -1028,6 +1161,42 @@ class Aplicativo(object):
         self.moldes.sort(key=lambda m: (nomes.ordem_tam(m.tam), m.nome.lower()))
         self.redesenhar()
         return n
+
+    def ativar_arrastar(self, w):
+        """Arrastar JPEG ou pastas do Explorador de Arquivos para a lista (tkinterdnd2)."""
+        try:
+            from tkinterdnd2 import DND_FILES, TkinterDnD
+            if not getattr(self.raiz, "_dnd_ok", False):
+                TkinterDnD.require(self.raiz)
+                self.raiz._dnd_ok = True
+            w.drop_target_register(DND_FILES)
+            w.dnd_bind("<<Drop>>", self.soltar_arquivos)
+            return True
+        except Exception:
+            return False
+
+    def soltar_arquivos(self, e):
+        caminhos = self.raiz.tk.splitlist(e.data)
+        lst, outros = [], 0
+        for c in caminhos:
+            try:
+                if os.path.isdir(c):
+                    lst.extend(self.jpegs_da_pasta(c))
+                    self.cfg["ultimaPasta"] = c
+                elif eh_jpeg(c):
+                    lst.append(c)
+                    self.cfg["ultimaPasta"] = os.path.dirname(c)
+                else:
+                    outros += 1
+            except OSError:
+                outros += 1
+        n = self.adicionar(lst)
+        msg = "%d JPEG novo(s) adicionado(s) \u00e0 lista." % n
+        if outros:
+            msg += "  %d arquivo(s) que n\u00e3o s\u00e3o JPEG ficaram de fora." % outros
+        self.status_pos = "   |   " + msg
+        self.atualizar_status()
+        return getattr(e, "action", "copy")
 
     def add_arquivos(self):
         fs = filedialog.askopenfilenames(title="Escolha os JPEG das pe\u00e7as",

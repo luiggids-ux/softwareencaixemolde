@@ -8,8 +8,6 @@ import io
 import os
 import struct
 
-NOME_PERFIL = "Adobe RGB (1998)"
-
 LOCAIS_WINDOWS = [
     r"C:\Windows\System32\spool\drivers\color\AdobeRGB1998.icc",
     r"C:\Program Files\Common Files\Adobe\Color\Profiles\Recommended\AdobeRGB1998.icc",

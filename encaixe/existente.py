@@ -69,7 +69,7 @@ class EncaixeExistente(object):
                     faixa = None
                     for dados, idx, forma in pg.segments():
                         y, x = int(idx[2]), int(idx[3])
-                        h, w = int(forma[-3]), int(forma[-2])
+                        h = int(forma[-3])
                         if atual_y is None or y != atual_y:
                             if faixa is not None:
                                 yield atual_y, faixa

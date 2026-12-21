@@ -42,6 +42,12 @@ Se estiver bom, **Salvar TIFF** pergunta a pasta (abre na última usada) e grava
 - `ENCAIXE 01.tif`, `ENCAIXE 02.tif`... em 200 DPI, Adobe RGB (1998), compressão ZIP;
 - o relatório `.txt` com as peças de cada encaixe e o comprimento total.
 
+**Arrastar arquivos**: arraste JPEG ou pastas do Explorador de Arquivos direto para a lista.
+
+**Guias da régua** (como no Photoshop): clique na régua de cima ou do lado e arraste para a prévia; a guia
+mostra a distância do zero em cm. Arraste a guia para mudar de lugar, clique duplo para digitar a posição,
+arraste de volta para a régua para apagar, ou use "Limpar guias". As guias não saem no TIFF.
+
 **Separar peças soltas** (tesoura ✂ em "Ajustar as peças selecionadas", ou para todos os arquivos na aba
 Encaixe): quando um JPEG tem várias peças com pelo menos a distância escolhida na aba Encaixe (padrão 1 mm, mínimo 1 mm) de branco entre elas, cada uma vira uma peça
 própria e pode ir para um vão diferente. Pedaços mais próximos que isso continuam juntos. A quantidade

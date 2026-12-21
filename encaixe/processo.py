@@ -14,7 +14,7 @@ from . import calculo, existente, imagem, nomes, perfil_cor
 from .calculo import CELULA, DPI, LIMITE_PX
 
 DA_DIREITA = True          # o encaixe comeca encostado na DIREITA e vai para a esquerda
-VERSAO = "1.7.1"
+VERSAO = "1.8.0"
 
 
 class Opcoes(object):
