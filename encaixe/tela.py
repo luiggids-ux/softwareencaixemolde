@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""Tela do programa (tkinter): grade, lista de JPEG, opcoes, previa e salvamento."""
+"""Tela do FilaMaker (tkinter), no estilo do Edge Print: lista a esquerda, previa com reguas no meio,
+configuracoes a direita. O calculo e o mesmo de sempre (processo.py / calculo.py)."""
 import json
 import os
 import queue
@@ -13,6 +14,7 @@ from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageTk
 
 from . import calculo, nomes, processo
+from .calculo import DPI as DPI_ARQ
 
 TOTAL_CONFIRMAR = 500
 TITULO = "FilaMaker"
@@ -141,109 +143,144 @@ class Trabalho(object):
 
 
 class Aplicativo(object):
+    """Tela unica: lista a esquerda, previa com reguas no meio e configuracoes a direita."""
+
+    MARGEM = 12        # espaco em volta do tecido na previa (px da tela)
+    ESCALA = 10        # a previa e montada com 1 px = 10 px do arquivo (20 DPI)
+
     def __init__(self, raiz):
         self.raiz = raiz
         self.cfg = ler_cfg()
         self.moldes = []
         self.giram = set(self.cfg.get("giram", []))
         self.deitam = set(self.cfg.get("deitam", []))
+        self.res = None              # encaixe calculado mostrado na previa
+        self.salvos = []             # nomes dos arquivos depois de salvar
+        self.indice = 0
+        self.zoom = None             # None = ajustar a largura
+        self.imagens = {}
+        self.foto = None
         self.continuando = None      # Resultado ja calculado que vai receber pecas novas
         self.guardado = None         # lista e grade de antes de adicionar pecas
         raiz.title(TITULO + " " + processo.VERSAO + " - encaixe de moldes")
+        raiz.minsize(1200, 700)
         self.logo = None
         try:
-            ico = os.path.join(pasta_recursos(), "filamaker.png")
-            img = Image.open(ico)
+            img = Image.open(os.path.join(pasta_recursos(), "filamaker.png"))
             self.icone = ImageTk.PhotoImage(img.resize((64, 64), Image.Resampling.LANCZOS))
             raiz.iconphoto(True, self.icone)
-            self.logo = ImageTk.PhotoImage(img.resize((36, 36), Image.Resampling.LANCZOS))
+            self.logo = ImageTk.PhotoImage(img.resize((30, 30), Image.Resampling.LANCZOS))
         except Exception:
             pass
         try:
             raiz.state("zoomed")
         except tk.TclError:
-            raiz.geometry("1280x760")
+            raiz.geometry("1366x768")
+        raiz.protocol("WM_DELETE_WINDOW", self.sair)
         self.montar()
         self.redesenhar()
+        self.atualizar_barra()
+        raiz.after(200, self.desenhar_previa)
 
     # ------------------------------------------------------------ tela
     def montar(self):
         r = self.raiz
         est = ttk.Style(r)
-        est.configure("Titulo.TLabel", font=("Segoe UI", 16, "bold"), foreground="#1d3557")
-        est.configure("Sub.TLabel", foreground="#555")
-        est.configure("Passo.TLabelframe.Label", font=("Segoe UI", 10, "bold"), foreground="#1d3557")
-        est.configure("Grande.TButton", font=("Segoe UI", 11, "bold"), padding=(24, 8))
+        est.configure("Titulo.TLabel", font=("Segoe UI", 13, "bold"), foreground="#1d3557")
+        est.configure("Passo.TLabelframe.Label", font=("Segoe UI", 9, "bold"), foreground="#1d3557")
+        est.configure("Barra.TButton", padding=(8, 5))
+        est.configure("Principal.TButton", font=("Segoe UI", 10, "bold"), padding=(12, 5))
         est.configure("Dica.TLabel", foreground="#666")
         est.configure("Aviso.TLabel", foreground="#b00020")
+        est.configure("Info.TLabel", font=("Segoe UI", 10, "bold"))
 
-        topo = ttk.Frame(r, padding=(12, 8, 12, 0))
-        topo.pack(fill="x")
+        # ---------- barra de ferramentas (como no Edge Print) ----------
+        barra = ttk.Frame(r, padding=(8, 6, 8, 6))
+        barra.pack(fill="x")
         if self.logo is not None:
-            ttk.Label(topo, image=self.logo).pack(side="left", padx=(0, 8))
-        ttk.Label(topo, text="FilaMaker", style="Titulo.TLabel").pack(side="left")
-        ttk.Label(topo, text="   encaixe de moldes para a fila de impress\u00e3o  \u00b7  vers\u00e3o " + processo.VERSAO,
-                  style="Sub.TLabel").pack(side="left", pady=(6, 0))
+            ttk.Label(barra, image=self.logo).pack(side="left", padx=(0, 6))
+        ttk.Label(barra, text="FilaMaker", style="Titulo.TLabel").pack(side="left", padx=(0, 14))
 
-        rodape = ttk.Frame(r, padding=(12, 4, 12, 10))
-        rodape.pack(side="bottom", fill="x")
-        ttk.Button(rodape, text="Calcular encaixe", style="Grande.TButton", command=self.calcular).pack()
+        def bt(txt, cmd, estilo="Barra.TButton"):
+            b = ttk.Button(barra, text=txt, command=cmd, style=estilo)
+            b.pack(side="left", padx=2)
+            return b
+
+        def sep():
+            ttk.Separator(barra, orient="vertical").pack(side="left", fill="y", padx=8)
+
+        bt("+ Arquivos", self.add_arquivos)
+        bt("+ Pasta", self.add_pasta)
+        bt("+ Colar caminho", self.colar_caminho)
+        sep()
+        self.bt_calc = bt("\u25b6 Calcular encaixe", self.calcular, "Principal.TButton")
+        self.bt_add = bt("+ Adicionar pe\u00e7as", self.comecar_adicionar)
+        self.bt_salvar = bt("\U0001F4BE Salvar TIFF", self.salvar)
+        ttk.Label(barra, text="v" + processo.VERSAO, style="Dica.TLabel").pack(side="right")
+        ttk.Separator(r).pack(fill="x")
 
         # faixa que aparece quando as pecas novas vao para um encaixe ja calculado
-        self.faixa = tk.Frame(r, background="#fff4d6", padx=12, pady=6)
+        self.faixa = tk.Frame(r, background="#fff4d6", padx=12, pady=5)
         self.lbl_faixa = tk.Label(self.faixa, text="", background="#fff4d6", foreground="#5a4200",
-                                  font=("Segoe UI", 10, "bold"), justify="left")
+                                  font=("Segoe UI", 9, "bold"), justify="left")
         self.lbl_faixa.pack(side="left")
         ttk.Button(self.faixa, text="Desistir de adicionar", command=self.desistir_adicionar).pack(side="right")
-        ttk.Button(self.faixa, text="Voltar \u00e0 pr\u00e9via", command=self.voltar_previa).pack(side="right", padx=6)
+        ttk.Button(self.faixa, text="Voltar ao encaixe", command=self.voltar_previa).pack(side="right", padx=6)
 
-        principal = ttk.Frame(r, padding=(12, 6, 12, 0))
-        principal.pack(fill="both", expand=True)
-        self.principal = principal
+        # barra de status embaixo
+        self.status = ttk.Label(r, text="", relief="sunken", anchor="w", padding=(8, 2))
+        self.status.pack(side="bottom", fill="x")
 
+        corpo = ttk.PanedWindow(r, orient="horizontal")
+        corpo.pack(fill="both", expand=True)
+        self.corpo = corpo
+        esq = ttk.Frame(corpo, padding=(8, 6, 4, 6))
+        meio = ttk.Frame(corpo, padding=(4, 6, 4, 6))
+        dirp = ttk.Frame(corpo, padding=(4, 6, 8, 6))
+        corpo.add(esq, weight=0)
+        corpo.add(meio, weight=1)
+        corpo.add(dirp, weight=0)
+        self.montar_esquerda(esq)
+        self.montar_meio(meio)
+        self.montar_direita(dirp)
+
+    def montar_esquerda(self, esq):
+        r = self.raiz
         # 1. grade
-        pg = ttk.LabelFrame(principal, text=" 1. Grade do pedido ", style="Passo.TLabelframe", padding=8)
+        pg = ttk.LabelFrame(esq, text=" 1. Grade do pedido ", style="Passo.TLabelframe", padding=6)
         pg.pack(fill="x")
         lin = ttk.Frame(pg)
         lin.pack(anchor="w")
         self.campos = {}
         vc = (r.register(lambda s: s == "" or s.isdigit()), "%P")
+        por_linha = 10
         for i, t in enumerate(nomes.TAMANHOS):
-            ttk.Label(lin, text=t).grid(row=0, column=i)
+            lr, c = divmod(i, por_linha)
+            ttk.Label(lin, text=t).grid(row=lr * 2, column=c)
             v = tk.StringVar()
             e = ttk.Entry(lin, textvariable=v, width=4, justify="center", validate="key", validatecommand=vc)
-            e.grid(row=1, column=i, padx=1)
+            e.grid(row=lr * 2 + 1, column=c, padx=1, pady=(0, 3))
             v.trace_add("write", lambda *a: self.redesenhar())
             self.campos[t] = v
-        ttk.Button(lin, text="Zerar", command=self.zerar).grid(row=1, column=len(nomes.TAMANHOS), padx=(8, 0))
-        self.lbl_total = ttk.Label(pg, text="", style="Dica.TLabel")
-        self.lbl_total.pack(anchor="w", pady=(4, 0))
+        gl = ttk.Frame(pg)
+        gl.pack(fill="x")
+        self.lbl_total = ttk.Label(gl, text="", style="Dica.TLabel")
+        self.lbl_total.pack(side="left")
+        ttk.Button(gl, text="Zerar", command=self.zerar, width=7).pack(side="right")
 
-        # 2. pecas: lista a esquerda, ajustes da selecao a direita
-        # 3 e 4 ficam sempre visiveis embaixo; a lista (2) e que encolhe se a tela for baixa
-        baixo = ttk.Frame(principal)
-        baixo.pack(side="bottom", fill="x")
-        pl = ttk.LabelFrame(principal, text=" 2. Pe\u00e7as (JPEG) ", style="Passo.TLabelframe", padding=8)
-        pl.pack(fill="both", expand=True, pady=6)
-        esq = ttk.Frame(pl)
-        esq.pack(side="left", fill="both", expand=True)
-        ga = ttk.Frame(esq)
-        ga.pack(fill="x", pady=(0, 4))
-        ttk.Button(ga, text="+ Arquivos...", command=self.add_arquivos).pack(side="left")
-        ttk.Button(ga, text="+ Pasta...", command=self.add_pasta).pack(side="left", padx=4)
-        ttk.Button(ga, text="+ Colar caminho...", command=self.colar_caminho).pack(side="left")
-        ttk.Button(ga, text="Limpar lista", command=self.limpar).pack(side="right")
-        ttk.Button(ga, text="Remover selecionados", command=self.remover).pack(side="right", padx=4)
-        fa = ttk.Frame(esq)
+        # 2. pecas
+        pl = ttk.LabelFrame(esq, text=" 2. Pe\u00e7as (JPEG) ", style="Passo.TLabelframe", padding=6)
+        pl.pack(fill="both", expand=True, pady=(6, 0))
+        fa = ttk.Frame(pl)
         fa.pack(fill="both", expand=True)
         cols = ("tam", "por", "qtd", "girar", "deitar")
-        self.lista = ttk.Treeview(fa, columns=cols, show="tree headings", selectmode="extended", height=4)
+        self.lista = ttk.Treeview(fa, columns=cols, show="tree headings", selectmode="extended", height=6)
         self.lista.heading("#0", text="Arquivo")
-        self.lista.column("#0", width=330)
-        for c, t, w in (("tam", "Tam.", 50), ("por", "Vezes por pe\u00e7a", 95), ("qtd", "Quantidade", 100),
-                        ("girar", "Girar 180\u00b0", 75), ("deitar", "Deitar 90\u00b0", 75)):
+        self.lista.column("#0", width=150, minwidth=80)
+        for c, t, w in (("tam", "Tam.", 38), ("por", "Vezes", 44), ("qtd", "Qtd.", 70),
+                        ("girar", "Girar", 44), ("deitar", "Deitar", 44)):
             self.lista.heading(c, text=t)
-            self.lista.column(c, width=w, anchor="center")
+            self.lista.column(c, width=w, minwidth=w, anchor="center", stretch=False)
         self.lista.tag_configure("zero", foreground="#999")
         self.lista.tag_configure("semtam", foreground="#b00020")
         sb = ttk.Scrollbar(fa, orient="vertical", command=self.lista.yview)
@@ -252,39 +289,85 @@ class Aplicativo(object):
         sb.pack(side="left", fill="y")
         self.lista.bind("<<TreeviewSelect>>", self.ao_selecionar)
         self.lista.bind("<Button-1>", self.clique_lista, add="+")
-        self.lbl_aviso = ttk.Label(esq, text="", style="Aviso.TLabel")
-        self.lbl_aviso.pack(anchor="w", pady=(4, 0))
+        self.lista.bind("<Delete>", lambda e: self.remover())
+        gb = ttk.Frame(pl)
+        gb.pack(fill="x", pady=(4, 0))
+        ttk.Button(gb, text="Remover selecionados", command=self.remover).pack(side="left")
+        ttk.Button(gb, text="Limpar lista", command=self.limpar).pack(side="left", padx=4)
+        self.lbl_aviso = ttk.Label(pl, text="", style="Aviso.TLabel", wraplength=380)
+        self.lbl_aviso.pack(anchor="w", pady=(2, 0))
 
-        dirp = ttk.LabelFrame(pl, text=" Ajustar as pe\u00e7as selecionadas ", padding=10)
-        dirp.pack(side="left", fill="y", padx=(10, 0))
-        self.lbl_sel = ttk.Label(dirp, text="Nenhuma selecionada", style="Dica.TLabel")
-        self.lbl_sel.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
+        # ajustes da selecao
+        aj = ttk.LabelFrame(esq, text=" Ajustar as pe\u00e7as selecionadas ", style="Passo.TLabelframe", padding=6)
+        aj.pack(fill="x", pady=(6, 0))
+        self.lbl_sel = ttk.Label(aj, text="Nenhuma selecionada", style="Dica.TLabel")
+        self.lbl_sel.grid(row=0, column=0, columnspan=6, sticky="w")
         self.ed_tam = tk.StringVar()
         self.ed_por = tk.StringVar()
         self.ed_fixa = tk.StringVar()
-        for i, (txt, var) in enumerate((("Tamanho:", self.ed_tam), ("Vezes por pe\u00e7a:", self.ed_por),
-                                        ("Quantidade manual:", self.ed_fixa))):
-            ttk.Label(dirp, text=txt).grid(row=1 + i, column=0, sticky="w", pady=1)
-            ttk.Entry(dirp, textvariable=var, width=7).grid(row=1 + i, column=1, sticky="w", pady=1)
-        ttk.Button(dirp, text="Aplicar", command=self.aplicar).grid(row=4, column=0, columnspan=2, sticky="ew", pady=(4, 2))
-        ttk.Separator(dirp).grid(row=6, column=0, columnspan=2, sticky="ew", pady=6)
-        ttk.Label(dirp, text="Posi\u00e7\u00e3o da pe\u00e7a:").grid(row=7, column=0, columnspan=2, sticky="w")
+        for i, (txt, var) in enumerate((("Tam.", self.ed_tam), ("Vezes", self.ed_por), ("Qtd. manual", self.ed_fixa))):
+            ttk.Label(aj, text=txt).grid(row=1, column=i * 2, sticky="e", padx=(0 if i == 0 else 8, 2))
+            ttk.Entry(aj, textvariable=var, width=5).grid(row=1, column=i * 2 + 1, sticky="w")
+        ttk.Button(aj, text="Aplicar", command=self.aplicar).grid(row=1, column=6, padx=(8, 0))
         self.v_gir = tk.BooleanVar()
         self.v_dei = tk.BooleanVar()
-        self.ck_gir = ttk.Checkbutton(dirp, text="Girar 180\u00b0 (de ponta-cabe\u00e7a)", variable=self.v_gir,
+        lp = ttk.Frame(aj)
+        lp.grid(row=2, column=0, columnspan=7, sticky="w", pady=(4, 0))
+        self.ck_gir = ttk.Checkbutton(lp, text="Girar 180\u00b0", variable=self.v_gir,
                                       command=lambda: self.def_giro(self.v_gir.get()))
-        self.ck_gir.grid(row=8, column=0, columnspan=2, sticky="w", pady=2)
-        self.ck_dei = ttk.Checkbutton(dirp, text="Deitar 90\u00b0 (sentido hor\u00e1rio)", variable=self.v_dei,
+        self.ck_gir.pack(side="left")
+        self.ck_dei = ttk.Checkbutton(lp, text="Deitar 90\u00b0", variable=self.v_dei,
                                       command=lambda: self.def_deitar(self.v_dei.get()))
-        self.ck_dei.grid(row=9, column=0, columnspan=2, sticky="w", pady=2)
-        ttk.Label(dirp, text="(ou clique no Sim / - da lista)", style="Dica.TLabel").grid(
-            row=10, column=0, columnspan=2, sticky="w")
-        ttk.Button(dirp, text="Tirar giro e deitar de todas", command=self.tirar_todos).grid(
-            row=11, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        self.ck_dei.pack(side="left", padx=10)
+        ttk.Button(lp, text="Tirar de todas", command=self.tirar_todos).pack(side="left")
+        ttk.Label(aj, text="Quantidade = grade \u00d7 vezes. Clique no Sim / - da lista para trocar s\u00f3 uma pe\u00e7a.",
+                  style="Dica.TLabel", wraplength=380).grid(row=3, column=0, columnspan=7, sticky="w", pady=(4, 0))
         self.estado_ajustes()
 
-        po = ttk.LabelFrame(baixo, text=" 3. Arquivo do encaixe ", style="Passo.TLabelframe", padding=8)
-        po.pack(side="left", fill="both", expand=True)
+    def montar_meio(self, meio):
+        R = 26   # espessura das reguas
+        cab = ttk.Frame(meio)
+        cab.pack(fill="x", pady=(0, 4))
+        self.bt_ant = ttk.Button(cab, text="\u25c0", width=3, command=lambda: self.ir(-1))
+        self.bt_ant.pack(side="left")
+        self.lbl_enc = ttk.Label(cab, text="", style="Info.TLabel")
+        self.lbl_enc.pack(side="left", padx=8)
+        self.bt_prox = ttk.Button(cab, text="\u25b6", width=3, command=lambda: self.ir(1))
+        self.bt_prox.pack(side="left")
+        ttk.Button(cab, text="Ajustar", command=self.zoom_ajustar).pack(side="right")
+        ttk.Button(cab, text="+", width=3, command=lambda: self.mudar_zoom(1.4)).pack(side="right", padx=2)
+        ttk.Button(cab, text="\u2212", width=3, command=lambda: self.mudar_zoom(1 / 1.4)).pack(side="right")
+        grade = ttk.Frame(meio)
+        grade.pack(fill="both", expand=True)
+        canto = tk.Canvas(grade, width=R + 8, height=R, background="#e8e8e8", highlightthickness=0)
+        canto.grid(row=0, column=0, sticky="nsew")
+        canto.create_text((R + 8) // 2, R // 2, text="cm", fill="#666", font=("Segoe UI", 7))
+        self.regua_x = tk.Canvas(grade, height=R, background="#e8e8e8", highlightthickness=0)
+        self.regua_x.grid(row=0, column=1, sticky="ew")
+        self.regua_y = tk.Canvas(grade, width=R + 8, background="#e8e8e8", highlightthickness=0)
+        self.regua_y.grid(row=1, column=0, sticky="ns")
+        self.canvas = tk.Canvas(grade, background="#6b6b6b", highlightthickness=0)
+        self.canvas.grid(row=1, column=1, sticky="nsew")
+        sy = ttk.Scrollbar(grade, orient="vertical", command=self.rolar_y)
+        sy.grid(row=1, column=2, sticky="ns")
+        sx = ttk.Scrollbar(grade, orient="horizontal", command=self.rolar_x)
+        sx.grid(row=2, column=1, sticky="ew")
+        self.sy, self.sx = sy, sx
+        self.canvas.configure(yscrollcommand=self.ao_rolar_y, xscrollcommand=self.ao_rolar_x)
+        grade.rowconfigure(1, weight=1)
+        grade.columnconfigure(1, weight=1)
+        self.canvas.bind("<Configure>", lambda e: self.desenhar_previa(rapido=True))
+        self.canvas.bind("<MouseWheel>", self.roda)
+        self.canvas.bind("<Button-4>", lambda e: self.canvas.yview_scroll(-3, "units"))
+        self.canvas.bind("<Button-5>", lambda e: self.canvas.yview_scroll(3, "units"))
+        self.canvas.bind("<Motion>", self.mostrar_posicao)
+        self.regua_x.bind("<Configure>", lambda e: self.desenhar_reguas())
+        self.regua_y.bind("<Configure>", lambda e: self.desenhar_reguas())
+
+    def montar_direita(self, dirp):
+        nb = ttk.Notebook(dirp, width=330)
+        nb.pack(fill="both", expand=True)
+        self.abas = nb
         c = self.cfg
         self.v_modo = tk.StringVar(value="novo")
         self.v_larg = tk.StringVar(value=c.get("largura", "150"))
@@ -297,62 +380,268 @@ class Aplicativo(object):
         self.v_par = tk.BooleanVar(value=c.get("parMangas", True))
         self.v_vaos = tk.BooleanVar(value=c.get("vaos", True))
         self.bases = []
+        self.v_larg.trace_add("write", lambda *a: self.desenhar_previa() if self.res is None else None)
+
+        # ---------- aba 1: arquivo ----------
+        po = ttk.Frame(nb, padding=10)
+        nb.add(po, text=" Arquivo ")
         ttk.Radiobutton(po, text="Criar encaixe novo", value="novo", variable=self.v_modo,
-                        command=self.estado_modo).grid(row=0, column=0, sticky="w")
-        linha = ttk.Frame(po)
-        linha.grid(row=1, column=0, sticky="w", padx=(22, 0))
-        ttk.Label(linha, text="Largura do tecido (cm):").pack(side="left")
-        self.ed_larg = ttk.Entry(linha, textvariable=self.v_larg, width=7)
-        self.ed_larg.pack(side="left", padx=(2, 10))
-        ttk.Label(linha, text="Nome:").pack(side="left")
-        self.ed_nome = ttk.Entry(linha, textvariable=self.v_nome, width=16)
-        self.ed_nome.pack(side="left", padx=2)
-        ttk.Radiobutton(po, text="Continuar encaixe j\u00e1 salvo (preenche os espa\u00e7os em branco)", value="continuar",
-                        variable=self.v_modo, command=self.estado_modo).grid(row=2, column=0, sticky="w", pady=(4, 0))
-        linha = ttk.Frame(po)
-        linha.grid(row=3, column=0, sticky="we", padx=(22, 0))
-        self.bt_base = ttk.Button(linha, text="Escolher TIFF/JPEG...", command=self.escolher_bases)
+                        command=self.estado_modo).grid(row=0, column=0, columnspan=2, sticky="w")
+        ttk.Label(po, text="Largura do tecido (cm):").grid(row=1, column=0, sticky="w", padx=(20, 4), pady=2)
+        self.ed_larg = ttk.Entry(po, textvariable=self.v_larg, width=8)
+        self.ed_larg.grid(row=1, column=1, sticky="w")
+        ttk.Label(po, text="Nome:").grid(row=2, column=0, sticky="w", padx=(20, 4), pady=2)
+        self.ed_nome = ttk.Entry(po, textvariable=self.v_nome, width=18)
+        self.ed_nome.grid(row=2, column=1, sticky="w")
+        ttk.Radiobutton(po, text="Continuar encaixe j\u00e1 salvo\n(preenche os espa\u00e7os em branco)", value="continuar",
+                        variable=self.v_modo, command=self.estado_modo).grid(row=3, column=0, columnspan=2, sticky="w", pady=(10, 0))
+        lb = ttk.Frame(po)
+        lb.grid(row=4, column=0, columnspan=2, sticky="w", padx=(20, 0), pady=2)
+        self.bt_base = ttk.Button(lb, text="Escolher TIFF/JPEG...", command=self.escolher_bases)
         self.bt_base.pack(side="left")
-        self.bt_base2 = ttk.Button(linha, text="Colar caminho...", command=lambda: self.colar_caminho(bases=True))
+        self.bt_base2 = ttk.Button(lb, text="Colar caminho...", command=lambda: self.colar_caminho(bases=True))
         self.bt_base2.pack(side="left", padx=4)
-        self.lbl_bases = ttk.Label(linha, text="", style="Dica.TLabel", width=40)
-        self.lbl_bases.pack(side="left")
-        linha = ttk.Frame(po)
-        linha.grid(row=4, column=0, sticky="w", pady=(6, 0))
-        ttk.Label(linha, text="Comprimento m\u00e1ximo (cm):").pack(side="left")
-        ttk.Entry(linha, textvariable=self.v_comp, width=7).pack(side="left", padx=2)
-        ttk.Label(linha, text="(at\u00e9 %d cm; passou, vai para outro arquivo)" % processo.comp_max_cm(),
-                  style="Dica.TLabel").pack(side="left")
-        linha = ttk.Frame(po)
-        linha.grid(row=5, column=0, sticky="we", pady=(4, 0))
-        ttk.Label(linha, text="Pasta de sa\u00edda:").pack(side="left")
-        ttk.Entry(linha, textvariable=self.v_saida, width=38).pack(side="left", padx=2, fill="x", expand=True)
-        ttk.Button(linha, text="Escolher...", command=self.escolher_saida).pack(side="left")
-        po.columnconfigure(0, weight=1)
+        self.lbl_bases = ttk.Label(po, text="", style="Dica.TLabel", wraplength=290)
+        self.lbl_bases.grid(row=5, column=0, columnspan=2, sticky="w", padx=(20, 0))
+        ttk.Separator(po).grid(row=6, column=0, columnspan=2, sticky="ew", pady=10)
+        ttk.Label(po, text="Comprimento m\u00e1ximo (cm):").grid(row=7, column=0, sticky="w", pady=2)
+        ttk.Entry(po, textvariable=self.v_comp, width=8).grid(row=7, column=1, sticky="w")
+        ttk.Label(po, text="At\u00e9 %d cm. Passou disso, continua em outro arquivo." % processo.comp_max_cm(),
+                  style="Dica.TLabel", wraplength=290).grid(row=8, column=0, columnspan=2, sticky="w")
+        ttk.Label(po, text="Pasta de sa\u00edda:").grid(row=9, column=0, columnspan=2, sticky="w", pady=(10, 2))
+        ttk.Entry(po, textvariable=self.v_saida, width=40).grid(row=10, column=0, columnspan=2, sticky="ew")
+        ttk.Button(po, text="Escolher...", command=self.escolher_saida).grid(row=11, column=1, sticky="e", pady=4)
+        po.columnconfigure(1, weight=1)
         self.estado_modo()
 
-        pc = ttk.LabelFrame(baixo, text=" 4. Como encaixar ", style="Passo.TLabelframe", padding=8)
-        pc.pack(side="left", fill="both", expand=True, padx=(8, 0))
-        linha = ttk.Frame(pc)
-        linha.pack(anchor="w")
-        ttk.Label(linha, text="Espa\u00e7o entre as pe\u00e7as (mm):").pack(side="left")
-        ttk.Entry(linha, textvariable=self.v_esp, width=5).pack(side="left", padx=(2, 10))
-        ttk.Label(linha, text="Toler\u00e2ncia do branco:").pack(side="left")
-        ttk.Entry(linha, textvariable=self.v_tol, width=5).pack(side="left", padx=2)
-        linha = ttk.Frame(pc)
-        linha.pack(anchor="w", pady=4)
-        ttk.Label(linha, text="Prioridade:").pack(side="left")
+        # ---------- aba 2: como encaixar ----------
+        pc = ttk.Frame(nb, padding=10)
+        nb.add(pc, text=" Encaixe ")
+        ttk.Label(pc, text="Espa\u00e7o entre as pe\u00e7as (mm):").grid(row=0, column=0, sticky="w", pady=2)
+        ttk.Entry(pc, textvariable=self.v_esp, width=6).grid(row=0, column=1, sticky="w")
+        ttk.Label(pc, text="Toler\u00e2ncia do branco (0 a 255):").grid(row=1, column=0, sticky="w", pady=2)
+        ttk.Entry(pc, textvariable=self.v_tol, width=6).grid(row=1, column=1, sticky="w")
+        ttk.Label(pc, text="Prioridade:").grid(row=2, column=0, columnspan=2, sticky="w", pady=(10, 2))
         self.opcoes_pri = ["Menor comprimento poss\u00edvel", "Organizado por pe\u00e7a (mais uniforme)"]
-        cb = ttk.Combobox(linha, textvariable=self.v_pri, values=self.opcoes_pri, state="readonly", width=34)
-        cb.pack(side="left", padx=2)
+        cb = ttk.Combobox(pc, textvariable=self.v_pri, values=self.opcoes_pri, state="readonly", width=36)
+        cb.grid(row=3, column=0, columnspan=2, sticky="w")
         self.v_pri.set(self.opcoes_pri[1 if c.get("prioridade") == "organizado" else 0])
-        ttk.Checkbutton(pc, text="Par de mangas: DIR em p\u00e9 + ESQ girada 180\u00b0, lado a lado",
-                        variable=self.v_par).pack(anchor="w")
-        ttk.Checkbutton(pc, text="Encaixar pe\u00e7as nos v\u00e3os das outras", variable=self.v_vaos).pack(anchor="w")
+        ttk.Checkbutton(pc, text="Par de mangas: DIR em p\u00e9 + ESQ girada\n180\u00b0, lado a lado",
+                        variable=self.v_par).grid(row=4, column=0, columnspan=2, sticky="w", pady=(10, 2))
+        ttk.Checkbutton(pc, text="Encaixar pe\u00e7as nos v\u00e3os das outras",
+                        variable=self.v_vaos).grid(row=5, column=0, columnspan=2, sticky="w", pady=2)
         ttk.Label(pc, text="As fileiras come\u00e7am na DIREITA (a sobra fica do lado esquerdo).",
-                  style="Dica.TLabel").pack(anchor="w")
+                  style="Dica.TLabel", wraplength=290).grid(row=6, column=0, columnspan=2, sticky="w", pady=(10, 0))
+
+        # ---------- aba 3: relatorio ----------
+        pr = ttk.Frame(nb, padding=4)
+        nb.add(pr, text=" Relat\u00f3rio ")
+        self.texto = tk.Text(pr, wrap="word", font=("Consolas", 9), width=40)
+        sr = ttk.Scrollbar(pr, orient="vertical", command=self.texto.yview)
+        self.texto.configure(yscrollcommand=sr.set, state="disabled")
+        sr.pack(side="right", fill="y")
+        self.texto.pack(fill="both", expand=True)
+
+    # ------------------------------------------------------------ previa com reguas
+    def px_por_cm(self):
+        """Pixels da tela por cm do tecido, no zoom atual."""
+        return self.z_atual * (DPI_ARQ / 2.54) / self.ESCALA
+
+    def largura_px_arquivo(self):
+        if self.res is not None:
+            return self.res.larguraPx
+        return int(round(numero(self.v_larg.get(), 150) / 2.54 * DPI_ARQ))
+
+    def desenhar_previa(self, rapido=False):
+        if not hasattr(self, "canvas"):
+            return
+        cv = self.canvas
+        cv.delete("all")
+        cw = max(100, cv.winfo_width())
+        ch = max(100, cv.winfo_height())
+        M = self.MARGEM
+        larg_arq = self.largura_px_arquivo()
+        img = None
+        if self.res is not None and self.res.rolos:
+            self.indice = min(self.indice, len(self.res.rolos) - 1)
+            if self.indice not in self.imagens:
+                self.imagens[self.indice] = processo.previa(self.res, self.indice, escala=self.ESCALA)
+            img = self.imagens[self.indice]
+            alt_arq = self.res.rolos[self.indice].ext * calculo.CELULA
+        else:
+            alt_arq = int(round(numero(self.v_comp.get(), 300) / 2.54 * DPI_ARQ))
+        w10 = max(1, larg_arq // self.ESCALA)
+        h10 = max(1, alt_arq // self.ESCALA)
+        ajuste = (cw - 2 * M) / float(w10)
+        z = ajuste if self.zoom is None else self.zoom
+        self.z_atual = z
+        w = max(1, int(w10 * z))
+        h = max(1, int(h10 * z))
+        if img is not None:
+            met = Image.Resampling.BILINEAR if z < 1 else Image.Resampling.NEAREST
+            self.foto = ImageTk.PhotoImage(img.resize((w, h), met))
+            cv.create_rectangle(M + 4, M + 4, M + w + 4, M + h + 4, fill="#4a4a4a", outline="")
+            cv.create_image(M, M, image=self.foto, anchor="nw")
+            cv.create_rectangle(M - 1, M - 1, M + w, M + h, outline="#222")
+        else:
+            # tecido vazio: largura escolhida e comprimento maximo
+            cv.create_rectangle(M, M, M + w, M + h, fill="#ffffff", outline="#222")
+            msg = ("Adicione as pe\u00e7as \u00e0 esquerda e clique em  \u25b6 Calcular encaixe"
+                   if not (self.res is not None and not self.res.rolos) else "Nenhuma pe\u00e7a entrou no encaixe")
+            cv.create_text(M + w // 2, M + min(h, ch) // 2, text=msg, fill="#888", font=("Segoe UI", 11),
+                           width=max(120, w - 40))
+        cv.configure(scrollregion=(0, 0, max(cw, w + 2 * M), h + 2 * M))
+        self.desenhar_reguas()
+
+    def desenhar_reguas(self):
+        if not hasattr(self, "z_atual"):
+            return
+        ppc = self.px_por_cm()
+        if ppc <= 0:
+            return
+        M = self.MARGEM
+        # passo das marcas e dos numeros conforme o zoom
+        passos = [1, 2, 5, 10, 20, 50, 100, 200]
+        num = next((p for p in passos if p * ppc >= 48), 500)
+        marca = next((p for p in passos if p * ppc >= 7), num)
+        for rg, horiz in ((self.regua_x, True), (self.regua_y, False)):
+            rg.delete("all")
+            tam = rg.winfo_width() if horiz else rg.winfo_height()
+            esp = rg.winfo_height() if horiz else rg.winfo_width()
+            ini_frac = (self.canvas.xview() if horiz else self.canvas.yview())[0]
+            sr = self.canvas.cget("scrollregion").split()
+            total = float(sr[2] if horiz else sr[3]) if sr else 1.0
+            desloc = ini_frac * total - M        # posicao (px da tela) do zero da regua
+            cm0 = max(0, int(desloc / ppc) // marca * marca)
+            cmv = cm0
+            limite = (self.largura_px_arquivo() / DPI_ARQ * 2.54) if horiz else 1e9
+            while True:
+                p = cmv * ppc - desloc
+                if p > tam or cmv > limite + 0.01:
+                    break
+                grande = (cmv % num == 0)
+                L = esp * (0.55 if grande else 0.25)
+                if horiz:
+                    rg.create_line(p, esp, p, esp - L, fill="#555")
+                    if grande:
+                        rg.create_text(p + 2, 2, text=str(cmv), anchor="nw", fill="#333", font=("Segoe UI", 7))
+                else:
+                    rg.create_line(esp, p, esp - L, p, fill="#555")
+                    if grande:
+                        rg.create_text(2, p + 1, text=str(cmv), anchor="nw", fill="#333", font=("Segoe UI", 7))
+                cmv += marca
+            if horiz:
+                rg.create_line(0, esp - 1, tam, esp - 1, fill="#999")
+            else:
+                rg.create_line(esp - 1, 0, esp - 1, tam, fill="#999")
+
+    def rolar_y(self, *a):
+        self.canvas.yview(*a)
+
+    def rolar_x(self, *a):
+        self.canvas.xview(*a)
+
+    def ao_rolar_y(self, a, b):
+        self.sy.set(a, b)
+        self.desenhar_reguas()
+
+    def ao_rolar_x(self, a, b):
+        self.sx.set(a, b)
+        self.desenhar_reguas()
+
+    def roda(self, e):
+        if e.state & 0x0004:      # Ctrl + roda = zoom
+            self.mudar_zoom(1.2 if e.delta > 0 else 1 / 1.2)
+        else:
+            self.canvas.yview_scroll(int(-e.delta / 120) * 3, "units")
+
+    def mudar_zoom(self, f):
+        z = self.z_atual if self.zoom is None else self.zoom
+        self.zoom = max(0.05, min(8.0, z * f))
+        self.desenhar_previa()
+
+    def zoom_ajustar(self):
+        self.zoom = None
+        self.desenhar_previa()
+
+    def mostrar_posicao(self, e):
+        if not hasattr(self, "z_atual"):
+            return
+        ppc = self.px_por_cm()
+        x = (self.canvas.canvasx(e.x) - self.MARGEM) / ppc
+        y = (self.canvas.canvasy(e.y) - self.MARGEM) / ppc
+        larg_cm = self.largura_px_arquivo() / DPI_ARQ * 2.54
+        if 0 <= x <= larg_cm and y >= 0:
+            self.status_pos = "   |   cursor: %s \u00d7 %s cm" % (("%.1f" % x).replace(".", ","), ("%.1f" % y).replace(".", ","))
+        else:
+            self.status_pos = ""
+        self.atualizar_status()
+
+    def ir(self, d):
+        if self.res is not None and self.res.rolos:
+            self.indice = (self.indice + d) % len(self.res.rolos)
+            self.desenhar_previa()
+            self.canvas.yview_moveto(0)
+            self.atualizar_barra()
+
+    # ------------------------------------------------------------ estado da barra e do status
+    def atualizar_barra(self):
+        tem = self.res is not None and bool(self.res.rolos)
+        n = len(self.res.rolos) if tem else 0
+        for b in (self.bt_ant, self.bt_prox):
+            b.state(["!disabled"] if n > 1 else ["disabled"])
+        self.bt_salvar.state(["!disabled"] if tem else ["disabled"])
+        self.bt_add.state(["!disabled"] if tem and self.continuando is None else ["disabled"])
+        if tem:
+            rolo = self.res.rolos[self.indice]
+            self.lbl_enc.config(text="Encaixe %d de %d  \u00b7  %d pe\u00e7as  \u00b7  %s cm" % (
+                self.indice + 1, n, len(rolo.itens), ("%.1f" % calculo.cm(rolo.ext)).replace(".", ",")))
+        else:
+            self.lbl_enc.config(text="Sem encaixe calculado")
+        self.atualizar_status()
+
+    def atualizar_status(self):
+        partes = []
+        if self.res is not None and self.res.rolos:
+            tot = sum(calculo.cm(r.ext) for r in self.res.rolos)
+            partes.append("%d encaixe(s), total %s m" % (len(self.res.rolos), ("%.2f" % (tot / 100.0)).replace(".", ",")))
+            if self.salvos:
+                partes.append("salvo em " + self.res.opcoes.pasta_saida)
+            else:
+                partes.append("ainda n\u00e3o salvo")
+        else:
+            partes.append("Largura %s cm" % self.v_larg.get())
+        self.status.config(text="   |   ".join(partes) + getattr(self, "status_pos", ""))
+
+    def mostrar_relatorio(self, extra=None):
+        if self.res is None:
+            L = []
+        else:
+            nomes_arq = self.salvos or ["Encaixe %d" % (i + 1) for i in range(len(self.res.rolos))]
+            L = (extra or []) + processo.relatorio(self.res, nomes_arq)
+        self.texto.config(state="normal")
+        self.texto.delete("1.0", "end")
+        self.texto.insert("1.0", "\n".join(L))
+        self.texto.config(state="disabled")
+
+    def mostrar_resultado(self, res):
+        """Novo encaixe calculado: aparece no meio da tela."""
+        if self.res is not None and self.res is not res and self.res.pasta_tmp != res.pasta_tmp:
+            self.res.limpar()
+        self.res = res
+        self.salvos = []
+        self.indice = 0
+        self.imagens = {}
+        self.desenhar_previa()
+        self.canvas.yview_moveto(0)
+        self.mostrar_relatorio()
+        self.atualizar_barra()
 
     # ------------------------------------------------------------ adicionar pecas ao encaixe calculado
+    def comecar_adicionar(self):
+        if self.res is not None and self.res.rolos:
+            self.adicionar_ao_encaixe(self.res)
+
     def adicionar_ao_encaixe(self, res):
         self.continuando = res
         self.guardado = (self.moldes, {t: v.get() for t, v in self.campos.items()})
@@ -360,12 +649,13 @@ class Aplicativo(object):
         for v in self.campos.values():
             v.set("")
         tot = sum(calculo.cm(r.ext) for r in res.rolos)
-        self.lbl_faixa.config(text="Adicionando pe\u00e7as aos %d encaixe(s) j\u00e1 calculados (%s cm). "
-                                   "Coloque s\u00f3 as pe\u00e7as NOVAS na lista e clique em Calcular encaixe:\n"
-                                   "elas entram nos espa\u00e7os em branco do encaixe 1, depois do 2..., e o que sobrar vai para um arquivo novo." % (
+        self.lbl_faixa.config(text="Adicionando pe\u00e7as aos %d encaixe(s) calculados (%s cm). Coloque s\u00f3 as pe\u00e7as NOVAS "
+                                   "na lista e clique em Calcular:\nelas entram nos espa\u00e7os em branco do encaixe 1, "
+                                   "depois do 2..., e o que sobrar vai para um arquivo novo." % (
                                        len(res.rolos), ("%.1f" % tot).replace(".", ",")))
-        self.faixa.pack(fill="x", before=self.principal)
+        self.faixa.pack(fill="x", before=self.corpo)
         self.redesenhar()
+        self.atualizar_barra()
 
     def _sair_adicionar(self, restaurar):
         self.faixa.pack_forget()
@@ -376,21 +666,21 @@ class Aplicativo(object):
         self.guardado = None
         self.continuando = None
         self.redesenhar()
+        self.atualizar_barra()
 
     def voltar_previa(self):
-        res = self.continuando
         self._sair_adicionar(True)
-        if res is not None:
-            JanelaPrevia(self.raiz, res, self)
 
     def desistir_adicionar(self):
-        res = self.continuando
-        if res is not None and not messagebox.askyesno(
-                TITULO, "Desistir de adicionar pe\u00e7as? O encaixe calculado antes ser\u00e1 descartado (n\u00e3o foi salvo)."):
-            return
-        if res is not None:
-            res.limpar()
         self._sair_adicionar(True)
+
+    def sair(self):
+        if self.res is not None and self.res.rolos and not self.salvos:
+            if not messagebox.askyesno(TITULO, "O encaixe calculado ainda n\u00e3o foi salvo. Fechar mesmo assim?"):
+                return
+        if self.res is not None:
+            self.res.limpar()
+        self.raiz.destroy()
 
     def estado_modo(self):
         cont = self.v_modo.get() == "continuar"
@@ -712,7 +1002,6 @@ class Aplicativo(object):
         if p:
             self.v_saida.set(os.path.normpath(p))
 
-    # ------------------------------------------------------------ calcular
     def opcoes(self):
         op = processo.Opcoes()
         op.largura_cm = numero(self.v_larg.get(), 150)
@@ -747,6 +1036,7 @@ class Aplicativo(object):
         c["pastaSaida"] = op.pasta_saida
         gravar_cfg(c)
 
+    # ------------------------------------------------------------ calcular e salvar
     def calcular(self):
         if not self.moldes:
             messagebox.showinfo(TITULO, "Adicione os JPEG das pe\u00e7as.")
@@ -762,18 +1052,23 @@ class Aplicativo(object):
             messagebox.showwarning(TITULO, "Comprimento m\u00e1ximo inv\u00e1lido: use de 1 a %d cm." % cmax)
             return
         if self.continuando is None and self.v_modo.get() == "continuar" and not self.bases:
-            messagebox.showwarning(TITULO, "Escolha o encaixe j\u00e1 salvo (TIFF ou JPEG) que vai ser continuado (painel 3).")
+            messagebox.showwarning(TITULO, "Escolha o encaixe j\u00e1 salvo (TIFF ou JPEG) que vai ser continuado (aba Arquivo).")
+            self.abas.select(0)
             return
         if not self.v_saida.get() or not os.path.isdir(self.v_saida.get()):
-            messagebox.showwarning(TITULO, "Escolha a pasta de sa\u00edda (painel 3). Os TIFF e o relat\u00f3rio s\u00e3o salvos nela.")
+            messagebox.showwarning(TITULO, "Escolha a pasta de sa\u00edda (aba Arquivo, \u00e0 direita). Os TIFF e o relat\u00f3rio s\u00e3o salvos nela.")
+            self.abas.select(0)
             return
         if total > TOTAL_CONFIRMAR and not messagebox.askyesno(
                 TITULO, "O encaixe vai ter %d pe\u00e7as. Confere com a grade?\n\nSim = calcular  |  N\u00e3o = voltar e conferir" % total):
             return
+        if self.continuando is None and self.res is not None and self.res.rolos and not self.salvos:
+            if not messagebox.askyesno(TITULO, "O encaixe que est\u00e1 na tela ainda n\u00e3o foi salvo e ser\u00e1 substitu\u00eddo.\n\n"
+                                               "Para s\u00f3 acrescentar pe\u00e7as nele, use \"+ Adicionar pe\u00e7as\".\n\nCalcular um encaixe novo?"):
+                return
         op = self.opcoes()
         self.salvar_cfg(op)
         itens = [processo.Item(m.arquivo, m.nome, m.tam, self.qtd_de(m, g), m.girar, m.deitar) for m in self.moldes]
-
         anterior = self.continuando
 
         def fim(tipo, r, det):
@@ -782,111 +1077,23 @@ class Aplicativo(object):
                     self.faixa.pack_forget()
                     self.continuando = None
                     self.guardado = None
-                JanelaPrevia(self.raiz, r, self)
+                self.mostrar_resultado(r)
             elif tipo == "erro":
                 messagebox.showerror(TITULO, "Erro ao calcular:\n%s\n\n%s" % (r, det[-1500:]))
 
         Trabalho(self.raiz, "Calculando o encaixe",
                  lambda prog, canc: processo.calcular(itens, op, prog, canc, anterior=anterior), fim)
 
-
-class JanelaPrevia(object):
-    def __init__(self, raiz, res, app=None):
-        self.raiz = raiz
-        self.res = res
-        self.app = app
-        self.salvos = []
-        self.win = tk.Toplevel(raiz)
-        self.win.title("FilaMaker - pr\u00e9via do encaixe")
-        try:
-            self.win.state("zoomed")
-        except tk.TclError:
-            self.win.geometry("1100x800")
-        self.win.protocol("WM_DELETE_WINDOW", self.fechar)
-        self.indice = 0
-        self.zoom = 1.0
-        self.imagens = {}
-
-        topo = ttk.Frame(self.win, padding=8)
-        topo.pack(fill="x")
-        self.bt_ant = ttk.Button(topo, text="< Anterior", command=lambda: self.ir(-1))
-        self.bt_ant.pack(side="left")
-        self.lbl = ttk.Label(topo, text="", font=("Segoe UI", 11, "bold"))
-        self.lbl.pack(side="left", padx=10)
-        self.bt_prox = ttk.Button(topo, text="Pr\u00f3ximo >", command=lambda: self.ir(1))
-        self.bt_prox.pack(side="left")
-        ttk.Button(topo, text="Zoom \u2212", command=lambda: self.mudar_zoom(1 / 1.5)).pack(side="left", padx=(20, 2))
-        ttk.Button(topo, text="Zoom +", command=lambda: self.mudar_zoom(1.5)).pack(side="left")
-        ttk.Button(topo, text="Fechar", command=self.fechar).pack(side="right")
-        self.bt_salvar = ttk.Button(topo, text="Salvar TIFF", command=self.salvar)
-        self.bt_salvar.pack(side="right", padx=6)
-        if app is not None:
-            ttk.Button(topo, text="+ Adicionar pe\u00e7as", command=self.adicionar).pack(side="right", padx=6)
-
-        meio = ttk.Frame(self.win)
-        meio.pack(fill="both", expand=True)
-        self.canvas = tk.Canvas(meio, background="#777")
-        sy = ttk.Scrollbar(meio, orient="vertical", command=self.canvas.yview)
-        sx = ttk.Scrollbar(meio, orient="horizontal", command=self.canvas.xview)
-        self.canvas.configure(yscrollcommand=sy.set, xscrollcommand=sx.set)
-        texto = tk.Text(meio, width=60, wrap="word")
-        texto.pack(side="right", fill="y")
-        sy.pack(side="right", fill="y")
-        sx.pack(side="bottom", fill="x")
-        self.canvas.pack(side="left", fill="both", expand=True)
-        self.canvas.bind("<MouseWheel>", lambda e: self.canvas.yview_scroll(int(-e.delta / 120), "units"))
-        self.texto = texto
-        self.mostrar_relatorio()
-        self.win.after(50, self.desenhar)
-
-    def mostrar_relatorio(self, extra=None):
-        nomes_arq = self.salvos or ["Encaixe %d" % (i + 1) for i in range(len(self.res.rolos))]
-        L = (extra or []) + processo.relatorio(self.res, nomes_arq)
-        self.texto.config(state="normal")
-        self.texto.delete("1.0", "end")
-        self.texto.insert("1.0", "\n".join(L))
-        self.texto.config(state="disabled")
-
-    def ir(self, d):
-        n = len(self.res.rolos)
-        if n:
-            self.indice = (self.indice + d) % n
-            self.desenhar()
-
-    def mudar_zoom(self, f):
-        self.zoom = max(0.2, min(8.0, self.zoom * f))
-        self.desenhar()
-
-    def desenhar(self):
-        self.canvas.delete("all")
-        n = len(self.res.rolos)
-        if n == 0:
-            self.lbl.config(text="Nenhuma pe\u00e7a entrou no encaixe")
-            self.bt_salvar.state(["disabled"])
-            return
-        rolo = self.res.rolos[self.indice]
-        self.lbl.config(text="Encaixe %d de %d  -  %d pe\u00e7as  -  %s cm" % (
-            self.indice + 1, n, len(rolo.itens), ("%.1f" % calculo.cm(rolo.ext)).replace(".", ",")))
-        if self.indice not in self.imagens:
-            self.imagens[self.indice] = processo.previa(self.res, self.indice, escala=10)
-        img = self.imagens[self.indice]
-        alt_tela = max(200, self.canvas.winfo_height() - 20)
-        base = alt_tela / float(img.height)
-        z = base * self.zoom
-        w = max(1, int(img.width * z))
-        h = max(1, int(img.height * z))
-        im = img.resize((w, h), Image.Resampling.BILINEAR if z < 1 else Image.Resampling.NEAREST)
-        self.foto = ImageTk.PhotoImage(im)
-        self.canvas.create_image(10, 10, image=self.foto, anchor="nw")
-        self.canvas.create_rectangle(9, 9, 10 + w, 10 + h, outline="#000")
-        self.canvas.configure(scrollregion=(0, 0, w + 20, h + 20))
-
     def salvar(self):
         res = self.res
-        pasta = res.opcoes.pasta_saida
-        if not os.path.isdir(pasta):
-            messagebox.showwarning(TITULO, "A pasta de sa\u00edda n\u00e3o existe mais: " + pasta, parent=self.win)
+        if res is None or not res.rolos:
             return
+        pasta = self.v_saida.get() if os.path.isdir(self.v_saida.get()) else res.opcoes.pasta_saida
+        if not os.path.isdir(pasta):
+            messagebox.showwarning(TITULO, "Escolha a pasta de sa\u00edda (aba Arquivo, \u00e0 direita).")
+            self.abas.select(0)
+            return
+        res.opcoes.pasta_saida = pasta
         nomes_arq = processo.nomes_para_salvar(res, pasta)
 
         def tarefa(prog, canc):
@@ -910,24 +1117,16 @@ class JanelaPrevia(object):
                 self.salvos = nomes_arq
                 self.mostrar_relatorio(["Salvo em: " + pasta] + ["  " + os.path.basename(f) for f in feitos] +
                                        ["Relat\u00f3rio: " + os.path.basename(rel), ""])
+                self.abas.select(2)
+                self.atualizar_barra()
                 messagebox.showinfo(TITULO, "Pronto! %d arquivo(s) TIFF e o relat\u00f3rio foram salvos em:\n%s" % (
-                    len(feitos), pasta), parent=self.win)
+                    len(feitos), pasta))
             elif tipo == "cancelado":
-                messagebox.showinfo(TITULO, "Salvamento cancelado. O arquivo que estava sendo salvo foi descartado.",
-                                    parent=self.win)
+                messagebox.showinfo(TITULO, "Salvamento cancelado. O arquivo que estava sendo salvo foi descartado.")
             elif tipo == "erro":
-                messagebox.showerror(TITULO, "Erro ao salvar:\n%s\n\n%s" % (r, det[-1500:]), parent=self.win)
+                messagebox.showerror(TITULO, "Erro ao salvar:\n%s\n\n%s" % (r, det[-1500:]))
 
-        Trabalho(self.win, "Salvando o encaixe", tarefa, fim)
-
-    def adicionar(self):
-        """Volta para a tela principal para escolher as pecas novas, sem perder este encaixe."""
-        self.win.destroy()
-        self.app.adicionar_ao_encaixe(self.res)
-
-    def fechar(self):
-        self.res.limpar()
-        self.win.destroy()
+        Trabalho(self.raiz, "Salvando o encaixe", tarefa, fim)
 
 
 def iniciar():

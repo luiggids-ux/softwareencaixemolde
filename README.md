@@ -15,6 +15,12 @@ O GitHub gera um Setup novo sozinho a cada mudança no programa (aba **Actions**
 
 ## Como usar
 
+A tela é dividida em 3 partes, no estilo do Edge Print: à esquerda a grade e a lista de peças, no meio a
+prévia do encaixe com réguas em cm (em cima a largura, do lado o comprimento) e à direita as configurações
+(abas Arquivo, Encaixe e Relatório). Na barra de cima: adicionar peças, Calcular, + Adicionar peças e Salvar TIFF.
+Na prévia: ◀ ▶ troca de encaixe, − / + / Ajustar mudam o zoom (Ctrl + roda do mouse também), e a barra
+de baixo mostra a posição do cursor em cm.
+
 1. **Grade do pedido:** quantidade por tamanho (16 = PP). Vazia = cada JPEG entra 1 vez.
 2. **Peças (JPEG):** adicione arquivos, pastas ou cole o caminho (vale unidade de rede e \\servidor).
    O tamanho, o lado (DIR/ESQ) e as "vezes por peça" são lidos no nome do arquivo, como no script.
@@ -27,7 +33,7 @@ O GitHub gera um Setup novo sozinho a cada mudança no programa (aba **Actions**
    (menor comprimento ou organizado), par de mangas e vãos.
 
 Clique em **Calcular encaixe**. Abre a **prévia** de cada encaixe com o relatório ao lado.
-Faltou peça? Na prévia, **+ Adicionar peças**: coloque só as peças novas na lista e calcule de novo.
+Faltou peça? **+ Adicionar peças**: coloque só as peças novas na lista e calcule de novo.
 Elas entram nos espaços em branco do encaixe 1, depois do 2, e assim por diante, sem mexer nas peças
 que já estavam; o que sobrar vai para um arquivo novo.
 
@@ -58,6 +64,6 @@ python -m pytest testes
 - `encaixe/imagem.py`: abre o JPEG, tira o branco, recorta e lê o formato.
 - `encaixe/existente.py`: lê um encaixe já salvo para continuar.
 - `encaixe/processo.py`: junta tudo, prévia, TIFF e relatório.
-- `encaixe/tela.py`: a tela (tkinter).
+- `encaixe/tela.py`: a tela (tkinter), com a prévia e as réguas.
 - `recursos/`: ícone.
 - `instalador/instalador.iss` e `.github/workflows/instalador.yml`: o Setup.exe.
