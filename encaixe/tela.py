@@ -109,7 +109,8 @@ class Dica(object):
 
 
 class MoldeLista(object):
-    def __init__(self, arquivo, nome, tam, por, fixa, girar, deitar):
+    def __init__(self, arquivo, nome, tam, por, fixa, girar, deitar, separar=False):
+        self.separar = separar
         self.arquivo = arquivo
         self.nome = nome
         self.tam = tam
@@ -191,6 +192,7 @@ class Aplicativo(object):
         self.moldes = []
         self.giram = set(self.cfg.get("giram", []))
         self.deitam = set(self.cfg.get("deitam", []))
+        self.separam = set(self.cfg.get("separam", []))
         self.res = None              # encaixe calculado mostrado na previa
         self.salvos = []             # nomes dos arquivos depois de salvar
         self.salvos_rip = None       # nome da impressora quando o "salvar" foi o Enviar para o RIP
@@ -349,8 +351,11 @@ class Aplicativo(object):
         self.bt_girar.pack(side="left")
         self.bt_tirar = ttk.Button(lp, command=self.tirar_rotacao)
         self.bt_tirar.pack(side="left", padx=(4, 0))
+        self.bt_sep = ttk.Button(lp, command=self.alternar_separar)
+        self.bt_sep.pack(side="left", padx=(4, 0))
         self.bt_lixo = ttk.Button(lp, command=self.remover)
         self.bt_lixo.pack(side="left", padx=(4, 0))
+        Dica(self.bt_sep, "Separar as pe\u00e7as soltas do arquivo (\u2702 na lista). Clique de novo para desfazer")
         Dica(self.bt_girar, "Girar: cada clique alterna entre 180\u00b0 e 90\u00b0")
         Dica(self.bt_tirar, "Tirar a rota\u00e7\u00e3o")
         Dica(self.bt_lixo, "Excluir da lista")
@@ -430,6 +435,7 @@ class Aplicativo(object):
         self.v_pri = tk.StringVar()
         self.v_par = tk.BooleanVar(value=c.get("parMangas", True))
         self.v_vaos = tk.BooleanVar(value=c.get("vaos", True))
+        self.v_sep = tk.BooleanVar(value=c.get("separarTodos", False))
         self.bases = []
         self.v_larg.trace_add("write", lambda *a: self.desenhar_previa() if self.res is None else None)
 
@@ -501,8 +507,10 @@ class Aplicativo(object):
                         variable=self.v_par).grid(row=4, column=0, columnspan=2, sticky="w", pady=(10, 2))
         ttk.Checkbutton(pc, text="Encaixar pe\u00e7as nos v\u00e3os das outras",
                         variable=self.v_vaos).grid(row=5, column=0, columnspan=2, sticky="w", pady=2)
+        ttk.Checkbutton(pc, text="Separar as pe\u00e7as soltas de todos os arquivos\n(com 3 mm ou mais de branco entre elas)",
+                        variable=self.v_sep, command=self.redesenhar).grid(row=7, column=0, columnspan=2, sticky="w", pady=2)
         ttk.Label(pc, text="As fileiras come\u00e7am na DIREITA (a sobra fica do lado esquerdo).",
-                  style="Dica.TLabel", wraplength=290).grid(row=6, column=0, columnspan=2, sticky="w", pady=(10, 0))
+                  style="Dica.TLabel", wraplength=290).grid(row=8, column=0, columnspan=2, sticky="w", pady=(10, 0))
 
         # ---------- aba 3: relatorio ----------
         pr = ttk.Frame(nb, padding=4)
@@ -549,6 +557,8 @@ class Aplicativo(object):
         self.bt_girar.configure(image=self.ic_girar)
         self.bt_tirar.configure(image=self.ic_tirar)
         self.bt_lixo.configure(image=self.ic_lixo)
+        self.ic_sep = ImageTk.PhotoImage(icones.tesoura(22, c["icone"]))
+        self.bt_sep.configure(image=self.ic_sep)
         self.desenhar_reguas()
 
     # ------------------------------------------------------------ previa com reguas
@@ -915,7 +925,7 @@ class Aplicativo(object):
         n = len(s)
         self.lbl_sel.config(text="Nenhuma selecionada" if n == 0 else ("1 pe\u00e7a selecionada" if n == 1 else
                                                                        "%d pe\u00e7as selecionadas" % n))
-        for b in (self.bt_girar, self.bt_tirar, self.bt_lixo, self.sp_qtd):
+        for b in (self.bt_girar, self.bt_tirar, self.bt_sep, self.bt_lixo, self.sp_qtd):
             b.state(["!disabled"] if n else ["disabled"])
         rots = set(texto_rotacao(m.girar, m.deitar) for m in s)
         self.lbl_rot.config(text=("" if not rots else (rots.pop() if len(rots) == 1 else "v\u00e1rias")))
@@ -973,7 +983,7 @@ class Aplicativo(object):
                 zerados += 1
             iid = str(i)
             tags = ("zero",) if q == 0 else (("semtam",) if (not vazia and m.tam == "" and m.fixa is None) else ())
-            self.lista.insert("", "end", iid=iid, text=os.path.basename(m.arquivo), tags=tags,
+            self.lista.insert("", "end", iid=iid, text=("\u2702 " if m.separar or self.v_sep.get() else "") + os.path.basename(m.arquivo), tags=tags,
                               values=(m.tam or "?", "-" if m.fixa is not None else m.por,
                                       str(q) + (" (manual)" if m.fixa is not None else ""),
                                       texto_rotacao(m.girar, m.deitar)))
@@ -1009,7 +1019,7 @@ class Aplicativo(object):
             d = nomes.detectar(nome)
             bg = nomes.base_giro(nome)
             self.moldes.append(MoldeLista(f, nome, d["tam"], d["por"], 1 if d["personal"] else None,
-                                          bg in self.giram, bg in self.deitam))
+                                          bg in self.giram, bg in self.deitam, bg in self.separam))
             n += 1
         self.moldes.sort(key=lambda m: (nomes.ordem_tam(m.tam), m.nome.lower()))
         self.redesenhar()
@@ -1163,6 +1173,16 @@ class Aplicativo(object):
             m.girar, m.deitar = (False, True) if para_90 else (True, False)
         self._guardar_rotacao(s)
 
+    def alternar_separar(self):
+        s = self.selecionados()
+        if not s:
+            return
+        novo = not all(m.separar for m in s)
+        for m in s:
+            m.separar = novo
+            (self.separam.add if novo else self.separam.discard)(nomes.base_giro(m.nome))
+        self.redesenhar()
+
     def tirar_rotacao(self):
         s = self.selecionados()
         for m in s:
@@ -1215,6 +1235,8 @@ class Aplicativo(object):
         c = self.cfg
         c["giram"] = sorted(self.giram)
         c["deitam"] = sorted(self.deitam)
+        c["separam"] = sorted(self.separam)
+        c["separarTodos"] = bool(self.v_sep.get())
         c["largura"] = self.v_larg.get()
         c["nome"] = op.nome
         c["comprimento"] = self.v_comp.get()
@@ -1254,7 +1276,9 @@ class Aplicativo(object):
                 return
         op = self.opcoes()
         self.salvar_cfg(op)
-        itens = [processo.Item(m.arquivo, m.nome, m.tam, self.qtd_de(m, g), m.girar, m.deitar) for m in self.moldes]
+        todos = bool(self.v_sep.get())
+        itens = [processo.Item(m.arquivo, m.nome, m.tam, self.qtd_de(m, g), m.girar, m.deitar, m.separar or todos)
+                 for m in self.moldes]
         anterior = self.continuando
 
         def fim(tipo, r, det):

@@ -26,6 +26,7 @@ class Molde(object):
         self.caminho_rgba = ""
         self.aviso = ""
         self.cor = ""
+        self.parte = None          # (n, total) quando o arquivo foi separado em varias pecas
 
     def pixels(self):
         """(rgb, alfa) em memoria mapeada, so lidos quando precisa."""
@@ -84,8 +85,9 @@ def perfil_de_tinta(tinta):
     return topo, base
 
 
-def preparar_molde(caminho, nome, tol, deitar, icc_destino, pasta_tmp, indice):
-    """Abre o JPEG, tira o branco de fora (varinha magica nas bordas), recorta e le o formato."""
+def preparar_molde(caminho, nome, tol, deitar, icc_destino, pasta_tmp, indice, separar=False):
+    """Abre o JPEG, tira o branco de fora (varinha magica nas bordas), recorta e le o formato.
+    separar=True: cada peca solta do arquivo vira um Molde (devolve lista)."""
     img, cor = _abrir(caminho, icc_destino, deitar)
     rgb = np.asarray(img, dtype=np.uint8)
     h, w = rgb.shape[:2]
@@ -130,7 +132,74 @@ def preparar_molde(caminho, nome, tol, deitar, icc_destino, pasta_tmp, indice):
         aviso = "n\u00e3o achei branco nas bordas; a pe\u00e7a foi importada com o fundo"
     peca = ~fundo
     del fundo
-    # recorta o transparente
+    if not peca.any():
+        raise ValueError("a pe\u00e7a ficou vazia depois de tirar o branco (toler\u00e2ncia alta demais?)")
+    grupos = separar_grupos(peca) if separar else [None]
+    moldes = []
+    for k, caixa in enumerate(grupos):
+        if caixa is None:
+            masc = peca
+        else:
+            (t, b, l, r), lab, rotulos, f = caixa
+            masc = np.zeros_like(peca)
+            sub = rotulos[t // f:-(-b // f), l // f:-(-r // f)] == lab
+            sub = np.repeat(np.repeat(sub, f, axis=0), f, axis=1)
+            t0, l0 = (t // f) * f, (l // f) * f
+            sub = sub[t - t0:t - t0 + (b - t), l - l0:l - l0 + (r - l)]
+            masc[t:b, l:r] = peca[t:b, l:r] & sub
+        m = _molde(rgb, masc, nome, caminho, aviso, cor, os.path.join(
+            pasta_tmp, "molde_%04d%s.npy" % (indice, "" if caixa is None else "_%02d" % k)))
+        if caixa is not None:
+            m.parte = (k + 1, len(grupos))
+        moldes.append(m)
+    return moldes if separar else moldes[0]
+
+
+DIST_SEPARAR_MM = 3.0      # pecas do mesmo arquivo com pelo menos isso de branco entre elas viram pecas separadas
+MIN_PX = 80                # pontinhos menores que isso (sujeira do JPEG) nao viram peca
+
+
+def separar_grupos(peca):
+    """Acha as pecas soltas dentro de um arquivo. Pedacos a menos de DIST_SEPARAR_MM um do outro ficam juntos.
+    Devolve [((t, b, l, r), rotulo, rotulos_reduzidos, fator)], de cima para baixo."""
+    f = 4                                          # trabalha reduzido 4x (rapido e leve)
+    h, w = peca.shape
+    H, W = -(-h // f) * f, -(-w // f) * f
+    m = np.zeros((H, W), dtype=bool)
+    m[:h, :w] = peca
+    red = m.reshape(H // f, f, W // f, f).any(axis=(1, 3))
+    del m
+    raio = max(1, int(round(DIST_SEPARAR_MM / 25.4 * DPI / 2.0 / f)))   # metade da distancia para cada lado
+    yy, xx = np.mgrid[-raio:raio + 1, -raio:raio + 1]
+    disco = (yy * yy + xx * xx) <= raio * raio
+    junto = ndimage.binary_dilation(red, structure=disco)
+    rotulos, n = ndimage.label(junto)
+    rotulos[~red] = 0
+    if n <= 1:
+        return [None]
+    caixas = ndimage.find_objects(rotulos)
+    contagem = ndimage.sum(red, rotulos, index=np.arange(1, n + 1))
+    out = []
+    for lab, cx in enumerate(caixas, start=1):
+        if cx is None or contagem[lab - 1] * f * f < MIN_PX:
+            continue
+        t, b = cx[0].start * f, min(h, cx[0].stop * f)
+        l, r = cx[1].start * f, min(w, cx[1].stop * f)
+        # aperta a caixa nos pixels de verdade
+        sub = peca[t:b, l:r] & np.repeat(np.repeat(rotulos[cx] == lab, f, axis=0), f, axis=1)[:b - t, :r - l]
+        ys = np.where(sub.any(axis=1))[0]
+        xs = np.where(sub.any(axis=0))[0]
+        if len(ys) == 0:
+            continue
+        out.append(((t + int(ys[0]), t + int(ys[-1]) + 1, l + int(xs[0]), l + int(xs[-1]) + 1), lab, rotulos, f))
+    if len(out) <= 1:
+        return [None]
+    out.sort(key=lambda c: (c[0][0], c[0][2]))
+    return out
+
+
+def _molde(rgb, peca, nome, caminho, aviso, cor, destino):
+    """Recorta o transparente em volta, guarda os pixels e le o formato."""
     linhas = np.where(peca.any(axis=1))[0]
     colunas = np.where(peca.any(axis=0))[0]
     if len(linhas) == 0:
@@ -141,7 +210,6 @@ def preparar_molde(caminho, nome, tol, deitar, icc_destino, pasta_tmp, indice):
     rgba = np.empty((b - t, r - l, 4), dtype=np.uint8)
     rgba[:, :, :3] = rgb[t:b, l:r]
     rgba[:, :, 3] = peca.astype(np.uint8) * 255
-    del rgb
     topo, base = perfil_de_tinta(peca)
 
     m = Molde()
@@ -152,6 +220,6 @@ def preparar_molde(caminho, nome, tol, deitar, icc_destino, pasta_tmp, indice):
     m.base = base
     m.aviso = aviso
     m.cor = cor
-    m.caminho_rgba = os.path.join(pasta_tmp, "molde_%04d.npy" % indice)
+    m.caminho_rgba = destino
     np.save(m.caminho_rgba, rgba)
     return m

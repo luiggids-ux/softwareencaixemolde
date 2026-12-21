@@ -14,7 +14,7 @@ from . import calculo, existente, imagem, nomes, perfil_cor
 from .calculo import CELULA, DPI, LIMITE_PX
 
 DA_DIREITA = True          # o encaixe comeca encostado na DIREITA e vai para a esquerda
-VERSAO = "1.6.0"
+VERSAO = "1.7.0"
 
 
 class Opcoes(object):
@@ -34,7 +34,8 @@ class Opcoes(object):
 class Item(object):
     """Um JPEG da lista com a quantidade ja calculada."""
 
-    def __init__(self, arquivo, nome, tam, q, girar, deitar):
+    def __init__(self, arquivo, nome, tam, q, girar, deitar, separar=False):
+        self.separar = separar
         self.arquivo = arquivo
         self.nome = nome
         self.tam = tam
@@ -149,8 +150,8 @@ def calcular(itens, op, progresso=None, cancelado=None, anterior=None):
                 continue
             mostrar("Lendo " + it.nome + " (" + str(i + 1) + " de " + str(n) + ")", 2 + int(48 * i / max(1, n)))
             try:
-                m = imagem.preparar_molde(it.arquivo, it.nome, op.tolerancia, it.deitar, icc, res.pasta_tmp,
-                                          len(res.moldes) + i + 1000 * len(res.anteriores))
+                ms = imagem.preparar_molde(it.arquivo, it.nome, op.tolerancia, it.deitar, icc, res.pasta_tmp,
+                                           len(res.moldes) + i + 1000 * len(res.anteriores), separar=it.separar)
             except calculo.Cancelado:
                 raise
             except MemoryError:
@@ -159,31 +160,36 @@ def calcular(itens, op, progresso=None, cancelado=None, anterior=None):
             except Exception as e:
                 res.problemas.append(it.nome + ": " + str(e))
                 continue
-            if m.aviso:
-                res.problemas.append(it.nome + ": " + m.aviso)
-            chave_m = it.nome
-            k = 2
-            while chave_m in res.moldes:
-                chave_m = "%s (%d)" % (it.nome, k)
-                k += 1
-            res.moldes[chave_m] = m
-            forma = calculo.Forma(m.topo, m.base)
-            if it.girar:
-                forma = calculo.girar_forma(forma)
+            if not isinstance(ms, list):
+                ms = [ms]
+            if ms[0].aviso:
+                res.problemas.append(it.nome + ": " + ms[0].aviso)
             d = nomes.detectar(it.nome)
-            if DA_DIREITA:
-                forma = calculo.espelhar_forma(forma)
-            forma.girada = bool(it.girar)
-            forma.nome = it.nome
-            forma.chave = it.nome
-            forma.grupo = d["grupo"]
-            forma.lado = d["lado"]
-            forma.ordTam = nomes.ordem_tam(it.tam)
-            forma.lpx = m.lpx
-            forma.hpx = m.hpx
-            forma.molde = chave_m
-            for _ in range(it.q):
-                pecas.append(forma.copia())
+            for m in ms:
+                base_chave = it.nome if m.parte is None else "%s #%d" % (it.nome, m.parte[0])
+                chave_m = base_chave
+                k = 2
+                while chave_m in res.moldes:
+                    chave_m = "%s (%d)" % (base_chave, k)
+                    k += 1
+                res.moldes[chave_m] = m
+                forma = calculo.Forma(m.topo, m.base)
+                if it.girar:
+                    forma = calculo.girar_forma(forma)
+                if DA_DIREITA:
+                    forma = calculo.espelhar_forma(forma)
+                forma.girada = bool(it.girar)
+                forma.nome = it.nome
+                forma.chave = it.nome if m.parte is None else base_chave
+                forma.grupo = d["grupo"]
+                forma.lado = d["lado"]
+                forma.ordTam = nomes.ordem_tam(it.tam)
+                forma.lpx = m.lpx
+                forma.hpx = m.hpx
+                forma.molde = chave_m
+                forma.parte = m.parte
+                for _ in range(it.q):
+                    pecas.append(forma.copia())
         res.t_importar = time.time() - inicio
 
         t0 = time.time()
@@ -400,11 +406,18 @@ def relatorio(res, nomes_arquivos, t_salvar=0.0):
             (" (%d girada(s) 180\u00b0)" % giradas) if giradas else "", ("%.1f" % c).replace(".", ",")))
         cont = {}
         ordem = {}
+        partes = {}
         for (p, _, _) in rolo.itens:
             cont[p.nome] = cont.get(p.nome, 0) + 1
             ordem[p.nome] = p.ordTam
+            pt = getattr(p, "parte", None)
+            if pt:
+                partes[p.nome] = pt[1]
         for nm in sorted(cont, key=lambda k: (ordem[k], k)):
-            L.append("     %d  %s" % (cont[nm], nm))
+            if nm in partes:
+                L.append("     %d  %s  (pe\u00e7as soltas do arquivo, que tem %d)" % (cont[nm], nm, partes[nm]))
+            else:
+                L.append("     %d  %s" % (cont[nm], nm))
     L.append("Total da fila: %s cm (%s m)" % (("%.1f" % total_cm).replace(".", ","),
                                                ("%.2f" % (round(total_cm) / 100.0)).replace(".", ",")))
     L.append("Tempo: ler os JPEG %s, calcular %s%s" % (tempo_txt(res.t_importar), tempo_txt(res.t_calcular),
@@ -412,8 +425,8 @@ def relatorio(res, nomes_arquivos, t_salvar=0.0):
     L.append("Perfil de cor do encaixe: Adobe RGB (1998), " + res.perfil_origem)
     cores = {}
     for m in res.moldes.values():
-        if m.cor:
-            cores.setdefault(m.cor, []).append(m.nome)
+        if m.cor and m.arquivo not in cores.get(m.cor, []):
+            cores.setdefault(m.cor, []).append(m.arquivo)
     for txt, lst in cores.items():
         L.append("Cor: " + txt + " (" + str(len(lst)) + " JPEG)")
     if res.fora_fila:
@@ -433,9 +446,11 @@ def relatorio(res, nomes_arquivos, t_salvar=0.0):
                                                  "  |  girada 180\u00b0" if it.girar else ""))
         L.append("PE\u00c7AS ADICIONADAS DEPOIS:")
     for it in res.itens:
-        L.append(" - %s  |  %s  |  %d%s%s" % (it.nome, it.tam or "?", it.q,
-                                             "  |  deitada 90\u00b0" if it.deitar else "",
-                                             "  |  girada 180\u00b0" if it.girar else ""))
+        n_partes = sum(1 for m in res.moldes.values() if m.arquivo == it.arquivo and m.parte)
+        L.append(" - %s  |  %s  |  %d%s%s%s" % (it.nome, it.tam or "?", it.q,
+                                               "  |  deitada 90\u00b0" if it.deitar else "",
+                                               "  |  girada 180\u00b0" if it.girar else "",
+                                               ("  |  separado em %d pe\u00e7as" % n_partes) if n_partes else ""))
     return L
 
 

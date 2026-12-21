@@ -21,7 +21,7 @@ def cm(celulas):
 class Forma(object):
     """Formato de uma peca (por coluna: primeira e ultima celula ocupada; -1 = coluna vazia)."""
     __slots__ = ("pw", "top", "bot", "maxBot", "ph", "area",
-                 "nome", "chave", "grupo", "lado", "ordTam", "girada", "lpx", "hpx", "molde", "uid")
+                 "nome", "chave", "grupo", "lado", "ordTam", "girada", "lpx", "hpx", "molde", "uid", "parte")
 
     def __init__(self, top, bot):
         self.pw = len(top)
@@ -43,13 +43,14 @@ class Forma(object):
         self.lado = ""
         self.ordTam = 0
         self.girada = False
+        self.parte = None
         self.lpx = 0
         self.hpx = 0
         self.molde = None
         self.uid = None
 
     def copiar_dados(self, outra):
-        for k in ("nome", "chave", "grupo", "lado", "ordTam", "girada", "lpx", "hpx", "molde"):
+        for k in ("nome", "chave", "grupo", "lado", "ordTam", "girada", "lpx", "hpx", "molde", "parte"):
             setattr(self, k, getattr(outra, k))
 
     def copia(self):

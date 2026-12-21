@@ -67,3 +67,19 @@ def lixeira(tam=22):
     for x in (0.4, 0.5, 0.6):
         d.line((s * x, s * 0.4, s * x, s * 0.8), fill=cor, width=max(2, lw - 1))
     return _final(img, tam)
+
+
+def tesoura(tam=22, cor=AZUL):
+    """Separar pecas: tesoura."""
+    s = tam * 4
+    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    lw = max(3, int(s * 0.09))
+    # laminas cruzadas
+    d.line((s * 0.30, s * 0.62, s * 0.82, s * 0.12), fill=cor, width=lw)
+    d.line((s * 0.70, s * 0.62, s * 0.18, s * 0.12), fill=cor, width=lw)
+    # aneis
+    r = s * 0.14
+    for cx in (0.26, 0.74):
+        d.ellipse((s * cx - r, s * 0.76 - r, s * cx + r, s * 0.76 + r), outline=cor, width=lw)
+    return _final(img, tam)
